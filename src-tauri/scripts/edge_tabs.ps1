@@ -64,7 +64,7 @@ using System.Text;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
-namespace Beacon.BrowserWindows {
+namespace Lumen.BrowserWindows {
   public class Finder {
     public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr param);
@@ -89,15 +89,15 @@ namespace Beacon.BrowserWindows {
 }
 '@
 
-  $handles = [Beacon.BrowserWindows.Finder]::ChromiumWindows()
-  $foreground = [Beacon.BrowserWindows.Finder]::GetForegroundWindow()
+  $handles = [Lumen.BrowserWindows.Finder]::ChromiumWindows()
+  $foreground = [Lumen.BrowserWindows.Finder]::GetForegroundWindow()
 
   $windows = @()
   $seen = @{}
 
   foreach ($handle in $handles) {
     $procId = 0
-    [void][Beacon.BrowserWindows.Finder]::GetWindowThreadProcessId($handle, [ref]$procId)
+    [void][Lumen.BrowserWindows.Finder]::GetWindowThreadProcessId($handle, [ref]$procId)
     $process = Get-Process -Id $procId -ErrorAction SilentlyContinue
     if (-not $process) { continue }
     $exe = $process.ProcessName.ToLowerInvariant()

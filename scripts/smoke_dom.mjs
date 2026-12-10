@@ -15,7 +15,7 @@ async function findPage() {
         (t) =>
           t.type === "page" &&
           t.webSocketDebuggerUrl &&
-          /tauri\.localhost|Beacon|beacon/i.test(`${t.url} ${t.title}`),
+          /tauri\.localhost|Lumen|lumen/i.test(`${t.url} ${t.title}`),
       );
       if (page) return page;
     } catch {

@@ -11,6 +11,7 @@ import {
   Smartphone,
   Star,
 } from "@lucide/vue";
+import VscodeLogo from "./VscodeLogo.vue";
 import type { NavKey } from "../lib/types";
 
 interface NavItem {
@@ -112,7 +113,8 @@ const tools = computed(() =>
             @click="emit('select', item.key)"
           >
             <span class="nav-icon">
-              <component :is="ICONS[item.key]" :size="19" :stroke-width="1.8" />
+              <VscodeLogo v-if="item.key === 'vscode'" :size="18" />
+              <component :is="ICONS[item.key]" v-else :size="19" :stroke-width="1.8" />
             </span>
             <span class="nav-label">{{ item.label }}</span>
             <span class="nav-count">{{ item.count }}</span>

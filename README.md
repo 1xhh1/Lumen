@@ -1,6 +1,8 @@
-# Beacon · 书签 / 标签页 / VS Code 一处启动
+# Lumen · 书签 / 标签页 / VS Code 一处启动
 
-用 Rust（Tauri 2 核心）+ Vue 3 写的启动器：一个窗口里搜书签、翻浏览器所有打开的标签页、跳到最近的 VS Code 工作区与远程会话。
+**Lumen**（流明，光的单位）。Rust（Tauri 2 核心）+ Vue 3 写的启动器：一个窗口里搜书签、翻浏览器所有打开的标签页、跳到最近的 VS Code 工作区与远程会话。
+
+图标是白色几何 "L" + 深靛蓝渐变底 + 右上角光晕，16px 下仍是清晰的字母标。
 
 书签多到在树形菜单里翻不动、标签页开了几十个、VS Code 项目散落在各处时，这个窗口就是入口。
 
@@ -25,7 +27,7 @@
 
 「收藏到 Edge」会：
 
-1. 把现有 `Bookmarks` 复制到 `%APPDATA%\Beacon\backups\Bookmarks-<毫秒时间戳>.json`
+1. 把现有 `Bookmarks` 复制到 `%APPDATA%\Lumen\backups\Bookmarks-<毫秒时间戳>.json`
 2. 以「临时文件 + 原子替换」的方式写回，不破坏原文件
 3. 写入后 0.9 秒回读文件确认条目仍在，并把结果回报到界面
 
@@ -86,7 +88,7 @@ Chromium 的 UI Automation 只暴露标签页**标题**，不暴露后台标签�
 | `→` | 展开当前文件夹 / 下移 |
 | `←` | 折叠当前文件夹 / 跳到所属文件夹 |
 | `Enter` | 打开选中的书签（文件夹则展开/折叠） |
-| `Ctrl+D` | 收藏 / 取消收藏（Beacon 内） |
+| `Ctrl+D` | 收藏 / 取消收藏（Lumen 内） |
 | `Ctrl+E` | 全部展开 / 全部折叠 |
 | `Ctrl+R` | 重新扫描书签 |
 | `Shift+Enter` | 用默认浏览器打开（忽略上方开关） |
@@ -100,7 +102,7 @@ Chromium 的 UI Automation 只暴露标签页**标题**，不暴露后台标签�
 
 ```bash
 npm install
-npm run tauri build     # 产出 src-tauri/target/release/beacon.exe 与 NSIS 安装包
+npm run tauri build     # 产出 src-tauri/target/release/lumen.exe 与 NSIS 安装包
 ```
 
 开发调试：
@@ -121,7 +123,7 @@ cd src-tauri && cargo test -- --include-ignored
 导出索引为 JSON（脚本化用，不开窗口）：
 
 ```bash
-./src-tauri/target/release/beacon.exe --dump-bookmarks > index.json
+./src-tauri/target/release/lumen.exe --dump-bookmarks > index.json
 ```
 
 无头校验前端（真实 dist + 桩掉 IPC，用本机 Edge）：
@@ -151,6 +153,6 @@ scripts/make_icons.py    无依赖生成图标
 
 ## 说明
 
-- 书签数据的读取路径可用环境变量 `BEACON_EDGE_USER_DATA` 覆盖（便于测试或指向别的安装）。
+- 书签数据的读取路径可用环境变量 `LUMEN_EDGE_USER_DATA` 覆盖（便于测试或指向别的安装）。
 - 打开方式 `Edge 原配置` 会以 `--profile-directory=<配置目录>` 启动 Edge；如果书签来自未启用的配置文件，Edge 会照常打开该配置。
 - 应用不联网，搜索与索引全部在本机完成。

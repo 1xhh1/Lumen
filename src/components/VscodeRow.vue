@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { CodeXml, Layers, MonitorSmartphone, TriangleAlert } from "@lucide/vue";
+import { TriangleAlert } from "@lucide/vue";
+import VscodeLogo from "./VscodeLogo.vue";
 import type { VscodeEntry } from "../lib/api";
 import { relativeTime } from "../lib/time";
 
@@ -12,7 +13,6 @@ const props = defineProps<{
 const emit = defineEmits<{ open: [] }>();
 
 const isRemote = computed(() => props.entry.kind.startsWith("remote"));
-const isWorkspace = computed(() => props.entry.kind === "workspace");
 
 const accentHue = computed(() => {
   const seed = props.entry.uri;
@@ -39,16 +39,14 @@ const shownPath = computed(() => {
     @click="emit('open')"
   >
     <span class="vrow__tile" :class="{ 'is-remote': isRemote }">
-      <MonitorSmartphone v-if="isRemote" :size="16" :stroke-width="1.9" />
-      <Layers v-else-if="isWorkspace" :size="16" :stroke-width="1.9" />
-      <CodeXml v-else :size="16" :stroke-width="1.9" />
+      <VscodeLogo :size="17" />
     </span>
 
     <div class="vrow__main">
       <div class="vrow__title">
         <span class="vrow__name">{{ entry.name }}</span>
         <span v-if="isRemote" class="vtag vtag--remote">{{ entry.remoteHost || "远程" }}</span>
-        <span v-else-if="isWorkspace" class="vtag">工作区</span>
+        <span v-else-if="entry.kind === 'workspace'" class="vtag">工作区</span>
         <span v-if="!entry.exists" class="vtag vtag--missing">
           <TriangleAlert :size="9" :stroke-width="2.2" />
           目录不存在
