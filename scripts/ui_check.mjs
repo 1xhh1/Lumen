@@ -176,6 +176,11 @@ window.__TAURI_INTERNALS__ = {
       ],
     });
     if (cmd === "vscode_open") return Promise.resolve(null);
+    if (cmd === "ssh_hosts") return Promise.resolve([
+      { alias: "luhui", hostname: "192.170.41.146", user: "luhui" },
+      { alias: "board", hostname: "192.170.41.126", user: "" },
+    ]);
+    if (cmd === "ssh_open" || cmd === "open_path") return Promise.resolve(null);
     return Promise.resolve(null);
   },
 };
@@ -336,6 +341,58 @@ const vscodeView = await evaluate(`(async () => {
   return result;
 })()`, true);
 
+// Smart input: recognise a Jira key, a path and an SSH alias, and run actions.
+const smartInput = await evaluate(`(async () => {
+  const input = document.querySelector('.search input');
+  const type = async (value) => {
+    input.focus();
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 260));
+  };
+  const card = () => document.querySelector('.act');
+  window.__CALLS__ = [];
+  const calls = (name) => (window.__CALLS__ || []).filter(c => c.cmd === name);
+
+  await type('T81-1672');
+  const jira = {
+    present: !!card(),
+    title: card()?.querySelector('.act__title')?.textContent?.trim() ?? '',
+    sub: card()?.querySelector('.act__sub')?.textContent?.trim() ?? '',
+  };
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await new Promise(r => setTimeout(r, 300));
+  jira.opened = calls('open_bookmark').at(-1)?.args?.url ?? '';
+
+  await type('D:/LH/WorkSpace/T81');
+  const path = {
+    title: card()?.querySelector('.act__title')?.textContent?.trim() ?? '',
+    actions: [...document.querySelectorAll('.act__primary, .act__alt')].map(b => b.textContent.trim()),
+  };
+  [...document.querySelectorAll('.act__alt')].find(b => b.textContent.includes('VS Code'))?.click();
+  await new Promise(r => setTimeout(r, 300));
+  const pathCall = calls('open_path').at(-1)?.args ?? null;
+
+  await type('luhui');
+  const ssh = {
+    title: card()?.querySelector('.act__title')?.textContent?.trim() ?? '',
+    sub: card()?.querySelector('.act__sub')?.textContent?.trim() ?? '',
+  };
+  [...document.querySelectorAll('.act__primary')].at(-1)?.click();
+  await new Promise(r => setTimeout(r, 300));
+  const sshCall = calls('ssh_open').at(-1)?.args ?? null;
+
+  const hideCalls = (window.__CALLS__ || []).filter(c => /window\|hide/.test(String(c.cmd))).length;
+
+  await type('rust book');
+  const cleared = !card();
+
+  input.value = '';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise(r => setTimeout(r, 200));
+  return { jira, path, pathCall, ssh, sshCall, hideCalls, searchStillWorks: cleared };
+})()`, true);
+
 // Theme switch: open the menu, pick dark, verify the document attributes flip.
 const themeSwitch = await evaluate(`(async () => {
   const before = {
@@ -387,6 +444,7 @@ const search = await evaluate(
 
 const openCall = await evaluate(
   `(async () => {
+    window.__CALLS__ = [];
     const expected = document.querySelector('.statusbar .row__url')?.textContent?.trim();
     document.querySelector('.row').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await new Promise(r => setTimeout(r, 250));
@@ -399,6 +457,7 @@ const openCall = await evaluate(
 // Shift+Enter must bypass the browser switch and use the default browser.
 const shiftEnter = await evaluate(
   `(async () => {
+    window.__CALLS__ = [];
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }));
     await new Promise(r => setTimeout(r, 250));
     const calls = (window.__CALLS__ || []).filter(c => c.cmd === 'open_bookmark');
@@ -472,6 +531,18 @@ else {
     problems.push(`vscode open uri=${vscodeView.openCall?.uri}`);
 }
 
+if (!smartInput.jira.present) problems.push("jira key did not produce an action card");
+if (smartInput.jira.title.includes("T81-1672") === false) problems.push(`jira title=${smartInput.jira.title}`);
+if (!smartInput.jira.sub.endsWith("/browse/T81-1672")) problems.push(`jira url=${smartInput.jira.sub}`);
+if (!smartInput.jira.opened.endsWith("/browse/T81-1672")) problems.push(`jira Enter opened=${smartInput.jira.opened}`);
+if (!smartInput.path.actions.some((a) => a.includes("资源管理器"))) problems.push(`path actions=${JSON.stringify(smartInput.path.actions)}`);
+if (smartInput.pathCall?.mode !== "vscode") problems.push(`path vscode call=${JSON.stringify(smartInput.pathCall)}`);
+if (!smartInput.ssh.title.includes("luhui")) problems.push(`ssh title=${smartInput.ssh.title}`);
+if (smartInput.ssh.sub !== "luhui@192.170.41.146") problems.push(`ssh sub=${smartInput.ssh.sub}`);
+if (smartInput.sshCall?.mode !== "terminal") problems.push(`ssh call=${JSON.stringify(smartInput.sshCall)}`);
+if (smartInput.hideCalls === 0) problems.push("auto-hide did not ask the window to hide");
+if (!smartInput.searchStillWorks) problems.push("plain text still shows an action card");
+
 if (themeSwitch.afterDark.mode !== "dark") problems.push(`dark mode not applied (${themeSwitch.afterDark.mode})`);
 if (themeSwitch.afterDark.bg === themeSwitch.before.bg) problems.push("dark mode did not change background");
 if (themeSwitch.afterGray.palette !== "warm-gray") problems.push(`palette=${themeSwitch.afterGray.palette}`);
@@ -483,7 +554,7 @@ if (!expandKey.collapsed || expandKey.collapsed >= expandKey.expanded)
 
 console.log(
   JSON.stringify(
-    { snapshot, treeToggle, expandKey, nowPanel, themeSwitch, dupView, vscodeView, search, openCall, shiftEnter, problems },
+    { snapshot, treeToggle, expandKey, nowPanel, themeSwitch, dupView, vscodeView, smartInput, search, openCall, shiftEnter, problems },
     null,
     2,
   ),

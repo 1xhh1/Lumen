@@ -1,23 +1,27 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import TitleBar from "./components/TitleBar.vue";
 import Sidebar from "./components/Sidebar.vue";
 import BookmarkRow from "./components/BookmarkRow.vue";
 import FolderRow from "./components/FolderRow.vue";
 import CurrentPage from "./components/OpenTabs.vue";
 import VscodeRow from "./components/VscodeRow.vue";
+import ActionCard from "./components/ActionCard.vue";
 import {
   bookmarksRevision,
   exportBookmarks,
   openBookmark,
   openBookmarksFolder,
   scanBookmarks,
+  sshHosts,
   vscodeOpen,
   vscodeRecent,
   type FolderOption,
   type VscodeEntry,
 } from "./lib/api";
-import { withWindow } from "./lib/window";
+import { detect as detectInput, type Detected } from "./lib/detect";
+import { hideWindow } from "./lib/window";
 import { searchBookmarks } from "./lib/search";
 import {
   allFolderKeys,
@@ -28,6 +32,7 @@ import {
   type FolderNode,
 } from "./lib/tree";
 import type { Bookmark, NavKey, OpenMode, Snapshot } from "./lib/types";
+import type { SshHost } from "./lib/api";
 
 type Row =
   | { kind: "folder"; key: string; name: string; total: number; depth: number; expanded: boolean }
@@ -38,7 +43,8 @@ type Row =
       pathMatches: number[];
       depth: number;
     }
-  | { kind: "vscode"; entry: VscodeEntry; depth: number };
+  | { kind: "vscode"; entry: VscodeEntry; depth: number }
+  | { kind: "action"; detected: Detected; depth: number };
 
 interface RecentEntry {
   url: string;
@@ -111,6 +117,7 @@ const searchInput = ref<HTMLInputElement | null>(null);
 const listEl = ref<HTMLElement | null>(null);
 
 let toastTimer: number | undefined;
+let unlistenShown: UnlistenFn | undefined;
 let pollTimer: number | undefined;
 let active = true;
 
@@ -176,7 +183,7 @@ function flattenFolders(nodes: FolderNode[], out: FolderOption[] = []): FolderOp
 const folderOptions = computed(() => flattenFolders(allTree.value));
 const defaultProfile = computed(() => snapshot.value?.profiles[0]?.dir ?? "Default");
 
-const rows = computed<Row[]>(() => {
+const contentRows = computed<Row[]>(() => {
   const text = query.value.trim();
 
   if (isVscodeView.value) {
@@ -237,6 +244,69 @@ const rows = computed<Row[]>(() => {
         },
   );
 });
+
+/** SSH aliases from ~/.ssh/config, used by the smart input. */
+const sshHostList = ref<SshHost[]>([]);
+const actionBusy = ref(false);
+
+const AUTO_HIDE_KEY = "lumen.autoHide";
+
+function autoHideEnabled(): boolean {
+  return localStorage.getItem(AUTO_HIDE_KEY) !== "0";
+}
+
+/** Launcher mode: after opening something, step out of the way. */
+function maybeHide() {
+  if (autoHideEnabled()) hideWindow();
+}
+
+async function openUrlWithMode(url: string, mode: OpenMode) {
+  await openBookmark(url, defaultProfile.value, mode);
+}
+
+/**
+ * Anything pasted in the search box is classified first: a Jira key, a path,
+ * a URL, an SSH alias. When recognised, the first list row becomes an action
+ * card and Enter executes it instead of searching.
+ */
+const detected = computed<Detected | null>(() => {
+  if (!query.value.trim()) return null;
+  return detectInput(query.value, {
+    sshHosts: sshHostList.value,
+    openUrl: openUrlWithMode,
+    browserMode: openMode.value,
+  });
+});
+
+const rows = computed<Row[]>(() => {
+  const base = contentRows.value;
+  const hit = detected.value;
+  return hit ? [{ kind: "action" as const, detected: hit, depth: 0 }, ...base] : base;
+});
+
+/** Stable list key per row kind; keeps Vue from rebuilding rows on reorder. */
+function rowKey(row: Row, index: number): string {
+  if (row.kind === "folder") return `f:${row.key}`;
+  if (row.kind === "action") return "a:detected";
+  if (row.kind === "vscode") return `v:${row.entry.uri}`;
+  return `b:${row.bookmark.profile}-${row.bookmark.id}-${index}`;
+}
+
+async function runDetectedAction(index: number) {
+  const hit = detected.value;
+  const action = hit?.actions[index];
+  if (!action || actionBusy.value) return;
+  if (action.id === "meta") return;
+  actionBusy.value = true;
+  try {
+    await action.run();
+    maybeHide();
+  } catch (err) {
+    showToast(String(err));
+  } finally {
+    actionBusy.value = false;
+  }
+}
 
 const counts = computed(() => {
   const byRoot: Record<string, number> = {};
@@ -428,10 +498,15 @@ async function open(item: Row | undefined, forceDefault = false) {
     toggleFolder(item.key);
     return;
   }
+  if (item.kind === "action") {
+    void runDetectedAction(0);
+    return;
+  }
   if (item.kind === "vscode") {
     try {
       await vscodeOpen(item.entry.uri, item.entry.kind);
       showToast(`正在打开 ${item.entry.name}`);
+      maybeHide();
     } catch (err) {
       showToast(String(err));
     }
@@ -441,6 +516,7 @@ async function open(item: Row | undefined, forceDefault = false) {
     const mode: OpenMode = forceDefault ? "default" : openMode.value;
     await openBookmark(item.bookmark.url, item.bookmark.profile, mode);
     pushRecent(item.bookmark.url);
+    maybeHide();
   } catch (err) {
     showToast(String(err));
   }
@@ -500,7 +576,8 @@ function onEscape() {
     selectNav("all");
     return;
   }
-  withWindow((win) => void win.close());
+  // Launcher etiquette: Esc puts the window away, the window controls close it.
+  hideWindow();
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -567,6 +644,11 @@ function onKeydown(event: KeyboardEvent) {
     event.preventDefault();
     const row = current.value;
     toggleStar(row?.kind === "bookmark" ? row.bookmark : undefined);
+    return;
+  }
+  if (event.altKey && /^[1-3]$/.test(key) && detected.value) {
+    event.preventDefault();
+    void runDetectedAction(Number(key) - 1);
     return;
   }
   if (mod && key.toLowerCase() === "e") {
@@ -650,6 +732,19 @@ onMounted(async () => {
   // Boot on the bookmark tree; a stray click while the window is being created
   // must not leave the app parked on another section.
   nav.value = "all";
+  void sshHosts()
+    .then((list) => (sshHostList.value = list))
+    .catch(() => {});
+  // The global hotkey summons the window; start each visit from a clean slate.
+  try {
+    unlistenShown = await listen("lumen://shown", () => {
+      query.value = "";
+      selected.value = 0;
+      focusSearch();
+    });
+  } catch {
+    // Not running under Tauri (browser preview).
+  }
   await load(true);
   // Sidebar counts for the VS Code section; cheap directory scan.
   void loadVscode();
@@ -670,6 +765,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("focus", onWindowFocus);
   stopPolling();
   window.clearTimeout(toastTimer);
+  unlistenShown?.();
 });
 </script>
 
@@ -827,16 +923,17 @@ onBeforeUnmount(() => {
           <div v-else class="list__inner">
             <template
               v-for="(row, index) in rows"
-              :key="
-                row.kind === 'folder'
-                  ? `f:${row.key}`
-                  : row.kind === 'vscode'
-                    ? `v:${row.entry.uri}`
-                    : `b:${row.bookmark.profile}-${row.bookmark.id}-${index}`
-              "
+              :key="rowKey(row, index)"
             >
+              <ActionCard
+                v-if="row.kind === 'action'"
+                :detected="row.detected"
+                :selected="index === selected"
+                :busy="actionBusy"
+                @run="runDetectedAction"
+              />
               <FolderRow
-                v-if="row.kind === 'folder'"
+                v-else-if="row.kind === 'folder'"
                 :name="row.name"
                 :total="row.total"
                 :depth="row.depth"
