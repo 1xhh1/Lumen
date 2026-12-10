@@ -1,0 +1,773 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import TitleBar from "./components/TitleBar.vue";
+import Sidebar from "./components/Sidebar.vue";
+import BookmarkRow from "./components/BookmarkRow.vue";
+import FolderRow from "./components/FolderRow.vue";
+import CurrentPage from "./components/OpenTabs.vue";
+import { exportBookmarks, openBookmark, openBookmarksFolder, scanBookmarks, type FolderOption } from "./lib/api";
+import { withWindow } from "./lib/window";
+import { searchBookmarks } from "./lib/search";
+import {
+  allFolderKeys,
+  buildTree,
+  defaultExpanded,
+  flattenTree,
+  parentKeyOf,
+  type FolderNode,
+} from "./lib/tree";
+import type { Bookmark, NavKey, OpenMode, Snapshot } from "./lib/types";
+
+type Row =
+  | { kind: "folder"; key: string; name: string; total: number; depth: number; expanded: boolean }
+  | {
+      kind: "bookmark";
+      bookmark: Bookmark;
+      titleMatches: number[];
+      pathMatches: number[];
+      depth: number;
+    };
+
+interface RecentEntry {
+  url: string;
+  ts: number;
+}
+
+const FAV_KEY = "mangobook.favorites";
+const RECENT_KEY = "mangobook.recent";
+const MODE_KEY = "mangobook.openMode";
+const EXPANDED_KEY = "mangobook.expanded";
+
+/** Idle polling only runs while the window is visible and focused. */
+const POLL_MS = 20_000;
+
+function readFavorites(): Set<string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FAV_KEY) ?? "[]");
+    return new Set(
+      Array.isArray(raw) ? raw.filter((item): item is string => typeof item === "string") : [],
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function readRecent(): RecentEntry[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(
+      (item): item is RecentEntry =>
+        !!item && typeof item.url === "string" && typeof item.ts === "number",
+    );
+  } catch {
+    return [];
+  }
+}
+
+function readExpanded(): Set<string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(EXPANDED_KEY) ?? "[]");
+    return new Set(
+      Array.isArray(raw) ? raw.filter((item): item is string => typeof item === "string") : [],
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function readMode(): OpenMode {
+  return localStorage.getItem(MODE_KEY) === "default" ? "default" : "edge";
+}
+
+const snapshot = ref<Snapshot | null>(null);
+const loading = ref(true);
+const error = ref<string | null>(null);
+const refreshing = ref(false);
+const query = ref("");
+const nav = ref<NavKey>("all");
+const favorites = ref<Set<string>>(readFavorites());
+const recent = ref<RecentEntry[]>(readRecent());
+const expanded = ref<Set<string>>(readExpanded());
+const openMode = ref<OpenMode>(readMode());
+const selected = ref(0);
+const toastMsg = ref<string | null>(null);
+const searchInput = ref<HTMLInputElement | null>(null);
+const listEl = ref<HTMLElement | null>(null);
+
+let toastTimer: number | undefined;
+let pollTimer: number | undefined;
+let active = true;
+
+const collator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
+
+const bookmarks = computed<Bookmark[]>(() => snapshot.value?.bookmarks ?? []);
+const warnings = computed<string[]>(() => snapshot.value?.warnings ?? []);
+const profileCount = computed(() => snapshot.value?.profiles.length ?? 0);
+const searching = computed(() => query.value.trim().length > 0);
+
+const compareBookmarks = (a: Bookmark, b: Bookmark) => {
+  const starA = favorites.value.has(a.url) ? 0 : 1;
+  const starB = favorites.value.has(b.url) ? 0 : 1;
+  if (starA !== starB) return starA - starB;
+  return collator.compare(a.title, b.title);
+};
+
+const pool = computed<Bookmark[]>(() => {
+  const all = bookmarks.value;
+  switch (nav.value) {
+    case "starred":
+      return all.filter((bookmark) => favorites.value.has(bookmark.url));
+    case "recent": {
+      const byUrl = new Map(all.map((bookmark) => [bookmark.url, bookmark]));
+      const seen = new Set<string>();
+      const out: Bookmark[] = [];
+      for (const entry of recent.value) {
+        const bookmark = byUrl.get(entry.url);
+        if (bookmark && !seen.has(entry.url)) {
+          seen.add(entry.url);
+          out.push(bookmark);
+        }
+      }
+      return out;
+    }
+    case "all":
+      return all;
+    case "duplicates":
+      return all
+        .filter((bookmark) => bookmark.duplicates > 0)
+        .sort((a, b) => b.duplicates - a.duplicates);
+    default:
+      return all.filter((bookmark) => bookmark.root === nav.value);
+  }
+});
+
+const treeRoots = computed<FolderNode[]>(() =>
+  buildTree(pool.value, nav.value !== "all", compareBookmarks),
+);
+
+/** Every folder in the library, independent of the current filter. */
+const allTree = computed<FolderNode[]>(() => buildTree(bookmarks.value, false, compareBookmarks));
+
+function flattenFolders(nodes: FolderNode[], out: FolderOption[] = []): FolderOption[] {
+  for (const node of nodes) {
+    out.push({ label: node.key, parts: node.key.split(" / ") });
+    flattenFolders(node.folders, out);
+  }
+  return out;
+}
+
+const folderOptions = computed(() => flattenFolders(allTree.value));
+const defaultProfile = computed(() => snapshot.value?.profiles[0]?.dir ?? "Default");
+
+const rows = computed<Row[]>(() => {
+  const text = query.value.trim();
+  if (text) {
+    return searchBookmarks(pool.value, text).map((hit) => ({
+      kind: "bookmark" as const,
+      bookmark: hit.bookmark,
+      titleMatches: hit.titleMatches,
+      pathMatches: hit.pathMatches,
+      depth: 0,
+    }));
+  }
+
+  if (nav.value === "recent" || nav.value === "starred" || nav.value === "duplicates") {
+    // Ordered by recency / plain list: a tree adds nothing here.
+    return pool.value.map((bookmark) => ({
+      kind: "bookmark" as const,
+      bookmark,
+      titleMatches: [],
+      pathMatches: [],
+      depth: 0,
+    }));
+  }
+
+  return flattenTree(treeRoots.value, expanded.value).map((row) =>
+    row.kind === "folder"
+      ? {
+          kind: "folder" as const,
+          key: row.node.key,
+          name: row.node.name,
+          total: row.node.total,
+          depth: row.depth,
+          expanded: row.expanded,
+        }
+      : {
+          kind: "bookmark" as const,
+          bookmark: row.bookmark,
+          titleMatches: [],
+          pathMatches: [],
+          depth: row.depth,
+        },
+  );
+});
+
+const counts = computed(() => {
+  const byRoot: Record<string, number> = {};
+  for (const bookmark of bookmarks.value) {
+    byRoot[bookmark.root] = (byRoot[bookmark.root] ?? 0) + 1;
+  }
+  const recentValid = new Set(bookmarks.value.map((bookmark) => bookmark.url));
+  return {
+    all: bookmarks.value.length,
+    bookmark_bar: byRoot.bookmark_bar ?? 0,
+    other: byRoot.other ?? 0,
+    synced: byRoot.synced ?? 0,
+    workspaces_v2: byRoot.workspaces_v2 ?? 0,
+    starred: bookmarks.value.filter((bookmark) => favorites.value.has(bookmark.url)).length,
+    recent: recent.value.filter((entry) => recentValid.has(entry.url)).length,
+    duplicates: bookmarks.value.filter((bookmark) => bookmark.duplicates > 0).length,
+  };
+});
+
+const folderCount = computed(() => allFolderKeys(treeRoots.value).length);
+
+const navItems = computed(() => {
+  const items: Array<{ key: NavKey; label: string; count: number }> = [
+    { key: "all", label: "全部书签", count: counts.value.all },
+    { key: "bookmark_bar", label: "收藏夹栏", count: counts.value.bookmark_bar },
+    { key: "other", label: "其他收藏夹", count: counts.value.other },
+  ];
+  if (counts.value.synced > 0) {
+    items.push({ key: "synced", label: "移动设备书签", count: counts.value.synced });
+  }
+  if (counts.value.workspaces_v2 > 0) {
+    items.push({ key: "workspaces_v2", label: "工作区", count: counts.value.workspaces_v2 });
+  }
+  items.push({ key: "starred", label: "我的收藏", count: counts.value.starred });
+  items.push({ key: "recent", label: "最近打开", count: counts.value.recent });
+  items.push({ key: "duplicates", label: "重复链接", count: counts.value.duplicates });
+  return items;
+});
+
+const subtitle = computed(() => {
+  if (!snapshot.value) return "";
+  return `${bookmarks.value.length} 条书签 · ${folderCount.value} 个文件夹`;
+});
+
+const current = computed<Row | undefined>(() => rows.value[selected.value]);
+
+const allExpanded = computed(() => {
+  const keys = allFolderKeys(treeRoots.value);
+  return keys.length > 0 && keys.every((key) => expanded.value.has(key));
+});
+
+function showToast(message: string) {
+  toastMsg.value = message;
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (toastMsg.value = null), 3200);
+}
+
+async function load(initial = false) {
+  try {
+    const next = await scanBookmarks();
+    const changed = !snapshot.value || snapshot.value.revision !== next.revision;
+    if (changed || initial) snapshot.value = next;
+    error.value = null;
+  } catch (err) {
+    error.value = String(err);
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function refresh() {
+  refreshing.value = true;
+  await load(true);
+  refreshing.value = false;
+}
+
+function persistExpanded() {
+  localStorage.setItem(EXPANDED_KEY, JSON.stringify([...expanded.value]));
+}
+
+function resetExpansion() {
+  expanded.value = new Set(defaultExpanded(treeRoots.value));
+  persistExpanded();
+  localStorage.setItem(`${EXPANDED_KEY}.ready`, "1");
+}
+
+function toggleFolder(key: string) {
+  const next = new Set(expanded.value);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  expanded.value = next;
+  persistExpanded();
+}
+
+function expandAll() {
+  expanded.value = new Set(allFolderKeys(treeRoots.value));
+  persistExpanded();
+}
+
+function collapseAll() {
+  expanded.value = new Set();
+  persistExpanded();
+}
+
+function move(delta: number) {
+  if (rows.value.length === 0) return;
+  selected.value = Math.min(Math.max(selected.value + delta, 0), rows.value.length - 1);
+}
+
+/** Right arrow opens a collapsed folder, or walks into the tree. */
+function expandOrDown() {
+  const row = current.value;
+  if (row?.kind === "folder" && !row.expanded) {
+    toggleFolder(row.key);
+    return;
+  }
+  move(1);
+}
+
+function jumpToFolder(key: string | null) {
+  if (!key) return;
+  const index = rows.value.findIndex((item) => item.kind === "folder" && item.key === key);
+  if (index >= 0) selected.value = index;
+}
+
+/** Folder keys in the tree drop the root label when a root is selected. */
+function folderKeyOf(bookmark: Bookmark): string {
+  return bookmark.pathParts.slice(nav.value === "all" ? 0 : 1).join(" / ");
+}
+
+/** Left arrow closes an open folder, otherwise jumps to its parent folder. */
+function collapseOrUp() {
+  const row = current.value;
+  if (!row) return;
+  if (row.kind === "folder") {
+    if (row.expanded) {
+      toggleFolder(row.key);
+      return;
+    }
+    jumpToFolder(parentKeyOf(row.key));
+    return;
+  }
+  jumpToFolder(folderKeyOf(row.bookmark));
+}
+
+function focusSearch() {
+  searchInput.value?.focus();
+  searchInput.value?.select();
+}
+
+function selectNav(key: NavKey) {
+  nav.value = key;
+  query.value = "";
+  selected.value = 0;
+  resetExpansion();
+  focusSearch();
+}
+
+async function open(item: Row | undefined, forceDefault = false) {
+  if (!item) return;
+  if (item.kind === "folder") {
+    toggleFolder(item.key);
+    return;
+  }
+  try {
+    const mode: OpenMode = forceDefault ? "default" : openMode.value;
+    await openBookmark(item.bookmark.url, item.bookmark.profile, mode);
+    pushRecent(item.bookmark.url);
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
+function pushRecent(url: string) {
+  recent.value = [
+    { url, ts: Date.now() },
+    ...recent.value.filter((entry) => entry.url !== url),
+  ].slice(0, 80);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(recent.value));
+}
+
+function toggleStar(bookmark: Bookmark | undefined) {
+  if (!bookmark) return;
+  const next = new Set(favorites.value);
+  if (next.has(bookmark.url)) {
+    next.delete(bookmark.url);
+    showToast(`已取消收藏：${bookmark.title}`);
+  } else {
+    next.add(bookmark.url);
+    showToast(`已收藏：${bookmark.title}`);
+  }
+  favorites.value = next;
+  localStorage.setItem(FAV_KEY, JSON.stringify([...next]));
+}
+
+function setMode(mode: OpenMode) {
+  openMode.value = mode;
+  localStorage.setItem(MODE_KEY, mode);
+}
+
+async function openFolder() {
+  try {
+    await openBookmarksFolder();
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
+async function exportHtml() {
+  try {
+    const path = await exportBookmarks();
+    showToast(`已导出书签：${path}`);
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
+function onEscape() {
+  if (query.value) {
+    query.value = "";
+    focusSearch();
+    return;
+  }
+  if (nav.value !== "all") {
+    selectNav("all");
+    return;
+  }
+  withWindow((win) => void win.close());
+}
+
+function onKeydown(event: KeyboardEvent) {
+  // Never hijack keys while an IME is composing (pinyin input, etc.).
+  if (event.isComposing) return;
+
+  const mod = event.ctrlKey || event.metaKey;
+  const key = event.key;
+
+  if (mod && key.toLowerCase() === "k") {
+    event.preventDefault();
+    focusSearch();
+    return;
+  }
+  if (key === "/" && document.activeElement !== searchInput.value) {
+    event.preventDefault();
+    focusSearch();
+    return;
+  }
+  if (key === "ArrowDown") {
+    event.preventDefault();
+    move(1);
+    return;
+  }
+  if (key === "ArrowUp") {
+    event.preventDefault();
+    move(-1);
+    return;
+  }
+  if (key === "ArrowRight") {
+    event.preventDefault();
+    expandOrDown();
+    return;
+  }
+  if (key === "ArrowLeft") {
+    event.preventDefault();
+    collapseOrUp();
+    return;
+  }
+  if (key === "PageDown") {
+    event.preventDefault();
+    move(8);
+    return;
+  }
+  if (key === "PageUp") {
+    event.preventDefault();
+    move(-8);
+    return;
+  }
+  if (key === "Enter") {
+    // Let focused buttons handle their own Enter presses.
+    if (event.target instanceof HTMLElement && event.target.tagName === "BUTTON") return;
+    event.preventDefault();
+    // Shift+Enter temporarily ignores the browser preference above.
+    void open(current.value, event.shiftKey);
+    return;
+  }
+  if (key === "Escape") {
+    event.preventDefault();
+    onEscape();
+    return;
+  }
+  if (mod && key.toLowerCase() === "d") {
+    event.preventDefault();
+    const row = current.value;
+    toggleStar(row?.kind === "bookmark" ? row.bookmark : undefined);
+    return;
+  }
+  if (mod && key.toLowerCase() === "e") {
+    event.preventDefault();
+    if (allExpanded.value) collapseAll();
+    else expandAll();
+    return;
+  }
+  if (mod && key.toLowerCase() === "r") {
+    event.preventDefault();
+    void refresh();
+  }
+}
+
+watch([nav, query], () => {
+  selected.value = 0;
+});
+
+watch(rows, (list) => {
+  if (selected.value >= list.length) selected.value = Math.max(list.length - 1, 0);
+});
+
+watch(selected, async () => {
+  await nextTick();
+  listEl.value?.querySelector(".is-selected")?.scrollIntoView({ block: "nearest" });
+});
+
+// ---- idle polling: only while the window is visible and focused ----------
+function startPolling() {
+  if (pollTimer !== undefined) return;
+  pollTimer = window.setInterval(() => {
+    if (!active) return;
+    void load();
+  }, POLL_MS);
+}
+
+function stopPolling() {
+  if (pollTimer === undefined) return;
+  window.clearInterval(pollTimer);
+  pollTimer = undefined;
+}
+
+function onVisibility() {
+  const visible = document.visibilityState === "visible";
+  if (visible && active) {
+    void load();
+    startPolling();
+  } else {
+    stopPolling();
+  }
+}
+
+function onWindowBlur() {
+  active = false;
+  stopPolling();
+}
+
+function onWindowFocus() {
+  active = true;
+  void load();
+  startPolling();
+}
+
+onMounted(async () => {
+  window.addEventListener("keydown", onKeydown);
+  document.addEventListener("visibilitychange", onVisibility);
+  window.addEventListener("blur", onWindowBlur);
+  window.addEventListener("focus", onWindowFocus);
+  await load(true);
+  // First run (or folders renamed since the last run) gets sensible defaults;
+  // an explicit "collapse everything" is preserved.
+  const ready = localStorage.getItem(`${EXPANDED_KEY}.ready`) === "1";
+  const known = new Set(allFolderKeys(allTree.value));
+  const hasStale = expanded.value.size > 0 && ![...expanded.value].some((key) => known.has(key));
+  if (!ready || hasStale) resetExpansion();
+  focusSearch();
+  startPolling();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown);
+  document.removeEventListener("visibilitychange", onVisibility);
+  window.removeEventListener("blur", onWindowBlur);
+  window.removeEventListener("focus", onWindowFocus);
+  stopPolling();
+  window.clearTimeout(toastTimer);
+});
+</script>
+
+<template>
+  <div class="app">
+    <TitleBar :subtitle="subtitle" />
+    <div class="body">
+      <Sidebar
+        :nav="nav"
+        :items="navItems"
+        :source="snapshot?.source ?? ''"
+        :profile-count="profileCount"
+        @select="selectNav"
+        @open-folder="openFolder"
+      />
+
+      <main class="workspace">
+        <div class="workspace__header">
+          <div class="search">
+            <span class="search__icon">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                <circle cx="7.2" cy="7.2" r="4.4" stroke="currentColor" stroke-width="1.3" />
+                <path
+                  d="M10.6 10.6L13.4 13.4"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                  stroke-linecap="round"
+                />
+              </svg>
+            </span>
+            <input
+              ref="searchInput"
+              v-model="query"
+              type="text"
+              spellcheck="false"
+              placeholder="搜索标题、文件夹或网址…（清空后回到树形目录）"
+              @keydown.esc.stop="onEscape"
+            />
+            <button v-if="query" class="search__clear" title="清空 (Esc)" @click="query = ''">✕</button>
+          </div>
+
+          <div class="segmented" title="打开书签时使用哪个浏览器">
+            <button :class="{ 'is-active': openMode === 'edge' }" @click="setMode('edge')">
+              Edge 原配置
+            </button>
+            <button :class="{ 'is-active': openMode === 'default' }" @click="setMode('default')">
+              默认浏览器
+            </button>
+          </div>
+        </div>
+
+        <div class="workspace__meta">
+          <span v-if="searching">搜索结果 {{ rows.length }} 条 · 「{{ query.trim() }}」</span>
+          <span v-else-if="nav === 'recent'">按打开时间排序 · {{ rows.length }} 条</span>
+          <span v-else-if="nav === 'starred'">我的收藏 · {{ rows.length }} 条</span>
+          <span v-else-if="nav === 'duplicates'">同一链接被重复收藏 · {{ rows.length }} 条</span>
+          <span v-else>目录树 · {{ folderCount }} 个文件夹 / {{ rows.length }} 行</span>
+
+          <button
+            v-if="!searching && nav !== 'recent' && nav !== 'starred' && nav !== 'duplicates'"
+            class="linkbtn"
+            title="Ctrl+E"
+            @click="allExpanded ? collapseAll() : expandAll()"
+          >
+            {{ allExpanded ? "全部折叠" : "全部展开" }}
+          </button>
+
+          <span class="meta-chip">
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+              <path
+                d="M8 2.4c-2.3 0-4.1 1.9-4.1 4.1v2.3l-1 1.7h10.2l-1-1.7V6.5c0-2.2-1.8-4.1-4.1-4.1z"
+                stroke="currentColor"
+                stroke-width="1.1"
+                stroke-linejoin="round"
+              />
+              <path d="M6.6 12.4a1.5 1.5 0 002.8 0" stroke="currentColor" stroke-width="1.1" />
+            </svg>
+            {{ profileCount }} 个配置文件
+          </span>
+          <span v-if="warnings.length" class="meta-chip meta-chip--warn" :title="warnings.join('\n')">
+            ⚠ {{ warnings.length }} 条提示
+          </span>
+          <span class="statusbar__spacer" />
+          <button class="linkbtn" title="导出为 HTML 书签文件（可导入任意浏览器）" @click="exportHtml">
+            导出书签
+          </button>
+          <button class="linkbtn" :disabled="refreshing" @click="refresh">
+            {{ refreshing ? "刷新中…" : "重新扫描" }}
+          </button>
+        </div>
+
+        <CurrentPage
+          :folders="folderOptions"
+          :profile="defaultProfile"
+          @notify="showToast"
+          @refresh="refresh"
+        />
+
+        <div ref="listEl" class="list">
+          <div v-if="loading" class="empty">
+            <div class="empty__icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                <path d="M12 3v9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                <path d="M12 3a9 9 0 109 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+            </div>
+            <div class="empty__title">正在读取 Edge 书签</div>
+            <div class="empty__hint">首次扫描通常不到一秒。</div>
+          </div>
+
+          <div v-else-if="error" class="empty">
+            <div class="empty__icon">!</div>
+            <div class="empty__title">读取书签失败</div>
+            <div class="empty__hint">{{ error }}</div>
+          </div>
+
+          <div v-else-if="rows.length === 0" class="empty">
+            <div class="empty__icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M5 4h14v16l-7-4.6L5 20V4z"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </div>
+            <div class="empty__title">{{ searching ? "没有匹配的书签" : "这里还没有书签" }}</div>
+            <div class="empty__hint">
+              {{
+                searching
+                  ? "试试更短的关键词，或用空格分隔多个词，例如「edge 文档」。"
+                  : nav === "starred"
+                    ? "在列表里点右侧的星标即可收藏常用书签。"
+                    : nav === "recent"
+                      ? "打开过的书签会按时间出现在这里。"
+                      : nav === "duplicates"
+                        ? "没有发现重复收藏的链接，很干净。"
+                        : "确认 Edge 中已保存书签，然后点击右上角「重新扫描」。"
+              }}
+            </div>
+          </div>
+
+          <div v-else class="list__inner">
+            <template v-for="(row, index) in rows" :key="row.kind === 'folder' ? `f:${row.key}` : `b:${row.bookmark.profile}-${row.bookmark.id}-${index}`">
+              <FolderRow
+                v-if="row.kind === 'folder'"
+                :name="row.name"
+                :total="row.total"
+                :depth="row.depth"
+                :expanded="row.expanded"
+                :selected="index === selected"
+                @toggle="toggleFolder(row.key)"
+              />
+              <BookmarkRow
+                v-else
+                :bookmark="row.bookmark"
+                :title-matches="row.titleMatches"
+                :path-matches="row.pathMatches"
+                :starred="favorites.has(row.bookmark.url)"
+                :selected="index === selected"
+                :show-profile="profileCount > 1"
+                :depth="row.depth"
+                @open="open(row)"
+                @star="toggleStar(row.bookmark)"
+              />
+            </template>
+          </div>
+        </div>
+
+        <footer class="statusbar">
+          <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+          <span><kbd>←</kbd><kbd>→</kbd> 折叠/展开</span>
+          <span><kbd>Enter</kbd> 打开</span>
+          <span><kbd>Ctrl</kbd><kbd>D</kbd> 收藏</span>
+          <span><kbd>Ctrl</kbd><kbd>K</kbd> 搜索</span>
+          <span><kbd>Esc</kbd> 清空 / 关闭</span>
+          <span class="statusbar__spacer" />
+          <span v-if="current?.kind === 'bookmark'" class="row__url">{{ current.bookmark.url }}</span>
+          <span v-else-if="current?.kind === 'folder'" class="row__url">{{ current.name }} · {{ current.total }} 条</span>
+        </footer>
+      </main>
+    </div>
+
+    <transition name="toast">
+      <div v-if="toastMsg" class="toast">{{ toastMsg }}</div>
+    </transition>
+  </div>
+</template>
