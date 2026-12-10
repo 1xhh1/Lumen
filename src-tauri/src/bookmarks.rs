@@ -54,10 +54,10 @@ pub struct Snapshot {
     pub warnings: Vec<String>,
 }
 
-/// Edge's user data directory, honouring a MANGOBOOK_EDGE_USER_DATA override
+/// Edge's user data directory, honouring a BEACON_EDGE_USER_DATA override
 /// so the app can be pointed at another installation in tests.
 pub fn edge_user_data_dir() -> Option<PathBuf> {
-    if let Ok(custom) = std::env::var("MANGOBOOK_EDGE_USER_DATA") {
+    if let Ok(custom) = std::env::var("BEACON_EDGE_USER_DATA") {
         let path = PathBuf::from(custom);
         if path.is_dir() {
             return Some(path);
@@ -411,7 +411,7 @@ pub fn export_html() -> Result<String, String> {
         .unwrap_or_else(|_| std::env::temp_dir());
     let downloads = base.join("Downloads");
     let target = downloads.join(format!(
-        "mangobook-{}.html",
+        "beacon-{}.html",
         std::time::SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -486,7 +486,7 @@ mod tests {
         let mut out = Vec::new();
         let mut seen = HashMap::new();
         let mut warnings = Vec::new();
-        let dir = std::env::temp_dir().join("mangobook_parse_test");
+        let dir = std::env::temp_dir().join("beacon_parse_test");
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("Bookmarks");
         fs::write(&file, serde_json::to_vec(&sample()).unwrap()).unwrap();
@@ -508,7 +508,7 @@ mod tests {
 
     #[test]
     fn falls_back_to_bak_file() {
-        let dir = std::env::temp_dir().join("mangobook_bak_test");
+        let dir = std::env::temp_dir().join("beacon_bak_test");
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("Bookmarks");
         fs::write(&file, b"{ broken").unwrap();
@@ -531,7 +531,7 @@ mod tests {
         let json = serde_json::json!({"roots": {"bookmark_bar": {"type": "folder", "children": [
             {"type": "url", "name": "哔哩哔哩", "url": "https://www.bilibili.com/"}
         ]}}});
-        let dir = std::env::temp_dir().join("mangobook_unicode_test");
+        let dir = std::env::temp_dir().join("beacon_unicode_test");
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("Bookmarks");
         fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();

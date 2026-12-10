@@ -15,7 +15,7 @@ async function findPage() {
         (t) =>
           t.type === "page" &&
           t.webSocketDebuggerUrl &&
-          /tauri\.localhost|MangoBook|mangobook/i.test(`${t.url} ${t.title}`),
+          /tauri\.localhost|Beacon|beacon/i.test(`${t.url} ${t.title}`),
       );
       if (page) return page;
     } catch {

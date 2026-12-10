@@ -5,7 +5,17 @@ import Sidebar from "./components/Sidebar.vue";
 import BookmarkRow from "./components/BookmarkRow.vue";
 import FolderRow from "./components/FolderRow.vue";
 import CurrentPage from "./components/OpenTabs.vue";
-import { exportBookmarks, openBookmark, openBookmarksFolder, scanBookmarks, type FolderOption } from "./lib/api";
+import VscodeRow from "./components/VscodeRow.vue";
+import {
+  exportBookmarks,
+  openBookmark,
+  openBookmarksFolder,
+  scanBookmarks,
+  vscodeOpen,
+  vscodeRecent,
+  type FolderOption,
+  type VscodeEntry,
+} from "./lib/api";
 import { withWindow } from "./lib/window";
 import { searchBookmarks } from "./lib/search";
 import {
@@ -26,17 +36,18 @@ type Row =
       titleMatches: number[];
       pathMatches: number[];
       depth: number;
-    };
+    }
+  | { kind: "vscode"; entry: VscodeEntry; depth: number };
 
 interface RecentEntry {
   url: string;
   ts: number;
 }
 
-const FAV_KEY = "mangobook.favorites";
-const RECENT_KEY = "mangobook.recent";
-const MODE_KEY = "mangobook.openMode";
-const EXPANDED_KEY = "mangobook.expanded";
+const FAV_KEY = "beacon.favorites";
+const RECENT_KEY = "beacon.recent";
+const MODE_KEY = "beacon.openMode";
+const EXPANDED_KEY = "beacon.expanded";
 
 /** Idle polling only runs while the window is visible and focused. */
 const POLL_MS = 20_000;
@@ -90,6 +101,9 @@ const favorites = ref<Set<string>>(readFavorites());
 const recent = ref<RecentEntry[]>(readRecent());
 const expanded = ref<Set<string>>(readExpanded());
 const openMode = ref<OpenMode>(readMode());
+const vscodeEntries = ref<VscodeEntry[]>([]);
+const vscodeInstalled = ref(true);
+const vscodeLoaded = ref(false);
 const selected = ref(0);
 const toastMsg = ref<string | null>(null);
 const searchInput = ref<HTMLInputElement | null>(null);
@@ -162,6 +176,20 @@ const defaultProfile = computed(() => snapshot.value?.profiles[0]?.dir ?? "Defau
 
 const rows = computed<Row[]>(() => {
   const text = query.value.trim();
+
+  if (nav.value === "vscode") {
+    const term = text.toLowerCase();
+    const list = term
+      ? vscodeEntries.value.filter(
+          (entry) =>
+            entry.name.toLowerCase().includes(term) ||
+            entry.path.toLowerCase().includes(term) ||
+            entry.remoteHost.toLowerCase().includes(term),
+        )
+      : vscodeEntries.value;
+    return list.map((entry) => ({ kind: "vscode" as const, entry, depth: 0 }));
+  }
+
   if (text) {
     return searchBookmarks(pool.value, text).map((hit) => ({
       kind: "bookmark" as const,
@@ -218,6 +246,7 @@ const counts = computed(() => {
     starred: bookmarks.value.filter((bookmark) => favorites.value.has(bookmark.url)).length,
     recent: recent.value.filter((entry) => recentValid.has(entry.url)).length,
     duplicates: bookmarks.value.filter((bookmark) => bookmark.duplicates > 0).length,
+    vscode: vscodeEntries.value.length,
   };
 });
 
@@ -238,11 +267,15 @@ const navItems = computed(() => {
   items.push({ key: "starred", label: "我的收藏", count: counts.value.starred });
   items.push({ key: "recent", label: "最近打开", count: counts.value.recent });
   items.push({ key: "duplicates", label: "重复链接", count: counts.value.duplicates });
+  items.push({ key: "vscode", label: "VSCode 项目", count: counts.value.vscode });
   return items;
 });
 
 const subtitle = computed(() => {
   if (!snapshot.value) return "";
+  if (nav.value === "vscode") {
+    return `${vscodeEntries.value.length} 个 VS Code 工作区`;
+  }
   return `${bookmarks.value.length} 条书签 · ${folderCount.value} 个文件夹`;
 });
 
@@ -272,9 +305,20 @@ async function load(initial = false) {
   }
 }
 
+async function loadVscode() {
+  try {
+    const snapshot = await vscodeRecent();
+    vscodeEntries.value = snapshot.entries;
+    vscodeInstalled.value = snapshot.installed;
+    vscodeLoaded.value = true;
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
 async function refresh() {
   refreshing.value = true;
-  await load(true);
+  await Promise.all([load(true), nav.value === "vscode" ? loadVscode() : Promise.resolve()]);
   refreshing.value = false;
 }
 
@@ -344,6 +388,7 @@ function collapseOrUp() {
     jumpToFolder(parentKeyOf(row.key));
     return;
   }
+  if (row.kind !== "bookmark") return;
   jumpToFolder(folderKeyOf(row.bookmark));
 }
 
@@ -356,7 +401,11 @@ function selectNav(key: NavKey) {
   nav.value = key;
   query.value = "";
   selected.value = 0;
-  resetExpansion();
+  if (key === "vscode") {
+    if (!vscodeLoaded.value) void loadVscode();
+  } else {
+    resetExpansion();
+  }
   focusSearch();
 }
 
@@ -364,6 +413,15 @@ async function open(item: Row | undefined, forceDefault = false) {
   if (!item) return;
   if (item.kind === "folder") {
     toggleFolder(item.key);
+    return;
+  }
+  if (item.kind === "vscode") {
+    try {
+      await vscodeOpen(item.entry.uri, item.entry.kind);
+      showToast(`正在打开 ${item.entry.name}`);
+    } catch (err) {
+      showToast(String(err));
+    }
     return;
   }
   try {
@@ -565,6 +623,8 @@ onMounted(async () => {
   window.addEventListener("blur", onWindowBlur);
   window.addEventListener("focus", onWindowFocus);
   await load(true);
+  // Sidebar counts for the VS Code section; cheap directory scan.
+  void loadVscode();
   // First run (or folders renamed since the last run) gets sensible defaults;
   // an explicit "collapse everything" is preserved.
   const ready = localStorage.getItem(`${EXPANDED_KEY}.ready`) === "1";
@@ -623,7 +683,7 @@ onBeforeUnmount(() => {
             <button v-if="query" class="search__clear" title="清空 (Esc)" @click="query = ''">✕</button>
           </div>
 
-          <div class="segmented" title="打开书签时使用哪个浏览器">
+          <div class="segmented" v-if="nav !== 'vscode'" title="打开书签时使用哪个浏览器">
             <button :class="{ 'is-active': openMode === 'edge' }" @click="setMode('edge')">
               Edge 原配置
             </button>
@@ -638,10 +698,13 @@ onBeforeUnmount(() => {
           <span v-else-if="nav === 'recent'">按打开时间排序 · {{ rows.length }} 条</span>
           <span v-else-if="nav === 'starred'">我的收藏 · {{ rows.length }} 条</span>
           <span v-else-if="nav === 'duplicates'">同一链接被重复收藏 · {{ rows.length }} 条</span>
+          <span v-else-if="nav === 'vscode'">
+            VS Code 工作区 · {{ rows.length }} 个<template v-if="!vscodeInstalled">（未检测到安装）</template>
+          </span>
           <span v-else>目录树 · {{ folderCount }} 个文件夹 / {{ rows.length }} 行</span>
 
           <button
-            v-if="!searching && nav !== 'recent' && nav !== 'starred' && nav !== 'duplicates'"
+            v-if="!searching && nav !== 'recent' && nav !== 'starred' && nav !== 'duplicates' && nav !== 'vscode'"
             class="linkbtn"
             title="Ctrl+E"
             @click="allExpanded ? collapseAll() : expandAll()"
@@ -674,6 +737,7 @@ onBeforeUnmount(() => {
         </div>
 
         <CurrentPage
+          v-if="nav !== 'vscode'"
           :folders="folderOptions"
           :profile="defaultProfile"
           @notify="showToast"
@@ -720,13 +784,26 @@ onBeforeUnmount(() => {
                       ? "打开过的书签会按时间出现在这里。"
                       : nav === "duplicates"
                         ? "没有发现重复收藏的链接，很干净。"
-                        : "确认 Edge 中已保存书签，然后点击右上角「重新扫描」。"
+                        : nav === "vscode"
+                          ? vscodeInstalled
+                            ? "还没有 VS Code 工作区记录；在 VS Code 里打开一个项目后就会出现在这里。"
+                            : "未检测到 VS Code（Code.exe），请先安装。"
+                          : "确认 Edge 中已保存书签，然后点击右上角「重新扫描」。"
               }}
             </div>
           </div>
 
           <div v-else class="list__inner">
-            <template v-for="(row, index) in rows" :key="row.kind === 'folder' ? `f:${row.key}` : `b:${row.bookmark.profile}-${row.bookmark.id}-${index}`">
+            <template
+              v-for="(row, index) in rows"
+              :key="
+                row.kind === 'folder'
+                  ? `f:${row.key}`
+                  : row.kind === 'vscode'
+                    ? `v:${row.entry.uri}`
+                    : `b:${row.bookmark.profile}-${row.bookmark.id}-${index}`
+              "
+            >
               <FolderRow
                 v-if="row.kind === 'folder'"
                 :name="row.name"
@@ -736,8 +813,14 @@ onBeforeUnmount(() => {
                 :selected="index === selected"
                 @toggle="toggleFolder(row.key)"
               />
+              <VscodeRow
+                v-else-if="row.kind === 'vscode'"
+                :entry="row.entry"
+                :selected="index === selected"
+                @open="open(row)"
+              />
               <BookmarkRow
-                v-else
+                v-else-if="row.kind === 'bookmark'"
                 :bookmark="row.bookmark"
                 :title-matches="row.titleMatches"
                 :path-matches="row.pathMatches"

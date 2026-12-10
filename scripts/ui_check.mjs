@@ -63,7 +63,7 @@ const server = createServer(async (req, res) => {
 await new Promise((r) => server.listen(webPort, "127.0.0.1", r));
 
 const appUrl = `http://127.0.0.1:${webPort}/`;
-const profileDir = mkdtempSync(join(tmpdir(), "mangobook-ui-"));
+const profileDir = mkdtempSync(join(tmpdir(), "beacon-ui-"));
 
 const edge = spawn(
   EDGE,
@@ -149,9 +149,9 @@ window.__TAURI_INTERNALS__ = {
     if (cmd === "edge_tabs") return Promise.resolve({
       ok: true, reason: "", profileLabel: "默认",
       tabs: [
-        { title: "当前测试页面", url: "https://example.com/live-page", active: true, window: "窗A" },
-        { title: "第二个页面", url: "https://example.org/second", active: false, window: "窗A" },
-        { title: "无地址页面", url: "", active: false, window: "窗A" },
+        { title: "当前测试页面", url: "https://example.com/live-page", active: true, window: "窗A", browser: "Edge" },
+        { title: "第二个页面", url: "https://example.org/second", active: false, window: "窗A", browser: "Edge" },
+        { title: "无地址页面", url: "", active: false, window: "窗A", browser: "Edge" },
       ],
     });
     if (cmd === "add_bookmark") return Promise.resolve({
@@ -159,6 +159,20 @@ window.__TAURI_INTERNALS__ = {
       url: args?.url ?? "", verified: true, backup: "C:/tmp/backup.json",
     });
     if (cmd === "export_bookmarks") return Promise.resolve("C:/tmp/export.html");
+    if (cmd === "vscode_recent") return Promise.resolve({
+      installed: true,
+      source: "C:/Users/x/AppData/Roaming/Code",
+      entries: [
+        { uri: "file:///d%3A/LH/WorkSpace/T81", name: "T81", path: "D:\LH\WorkSpace\T81",
+          kind: "folder", remoteHost: "", lastUsedMs: Date.now() - 3_600_000, exists: true },
+        { uri: "vscode-remote://ssh-remote%2B10.0.0.5/home/x/ws", name: "ws",
+          path: "10.0.0.5:/home/x/ws", kind: "remote:ssh-remote", remoteHost: "10.0.0.5",
+          lastUsedMs: Date.now() - 86_400_000, exists: true },
+        { uri: "file:///d%3A/gone", name: "gone", path: "D:\gone",
+          kind: "folder", remoteHost: "", lastUsedMs: 0, exists: false },
+      ],
+    });
+    if (cmd === "vscode_open") return Promise.resolve(null);
     return Promise.resolve(null);
   },
 };
@@ -278,6 +292,34 @@ const dupView = await evaluate(`(async () => {
   return { ok: true, rows: rows.length, pills: pills.slice(0, 3), label: label.trim().slice(0, 40) };
 })()`, true);
 
+// VS Code view: recent workspaces, remote badge, missing badge, open call.
+const vscodeView = await evaluate(`(async () => {
+  const item = [...document.querySelectorAll('.nav-item')].find(n => n.textContent.includes('VSCode 项目'));
+  if (!item) return { ok: false, reason: 'no-nav-item' };
+  item.click();
+  await new Promise(r => setTimeout(r, 350));
+  const rows = [...document.querySelectorAll('.vrow')];
+  const result = {
+    ok: true,
+    rows: rows.length,
+    names: rows.map(r => r.querySelector('.vrow__name')?.textContent?.trim() ?? ''),
+    remoteTags: document.querySelectorAll('.vtag--remote').length,
+    missingTags: document.querySelectorAll('.vtag--missing').length,
+    paths: rows.map(r => r.querySelector('.vrow__path')?.textContent?.trim() ?? ''),
+    times: rows.map(r => r.querySelector('.vrow__when')?.textContent?.trim() ?? ''),
+    segmentedHidden: !document.querySelector('.segmented'),
+    tabsPanelHidden: !document.querySelector('.now'),
+  };
+  rows[0]?.click();
+  await new Promise(r => setTimeout(r, 250));
+  const calls = (window.__CALLS__ || []).filter(c => c.cmd === 'vscode_open');
+  result.openCall = calls[0]?.args ?? null;
+  const back = [...document.querySelectorAll('.nav-item')].find(n => n.textContent.includes('全部书签'));
+  back?.click();
+  await new Promise(r => setTimeout(r, 250));
+  return result;
+})()`, true);
+
 // Theme switch: open the menu, pick dark, verify the document attributes flip.
 const themeSwitch = await evaluate(`(async () => {
   const before = {
@@ -354,7 +396,7 @@ edge.kill();
 server.close();
 
 const problems = [];
-if (snapshot.title !== "MangoBook") problems.push(`title=${snapshot.title}`);
+if (snapshot.title !== "Beacon") problems.push(`title=${snapshot.title}`);
 if (snapshot.folders === 0) problems.push("tree view rendered no folders");
 if (snapshot.openFolders === 0) problems.push("no folder expanded by default");
 if (snapshot.rows === 0) problems.push("no bookmark rows rendered");
@@ -399,6 +441,18 @@ if (nowPanel.folderOptions < 1) problems.push("no folder options for bookmark ta
 if (nowPanel.addCall?.url !== "https://example.org/second")
   problems.push(`bookmarked ${nowPanel.addCall?.url} instead of the picked tab`);
 
+if (!vscodeView.ok) problems.push(`vscode view: ${vscodeView.reason}`);
+else {
+  if (vscodeView.rows !== 3) problems.push(`vscode rows=${vscodeView.rows}`);
+  if (vscodeView.remoteTags !== 1) problems.push(`remote tags=${vscodeView.remoteTags}`);
+  if (vscodeView.missingTags !== 1) problems.push(`missing tags=${vscodeView.missingTags}`);
+  if (!vscodeView.segmentedHidden) problems.push("browser switch still visible in vscode view");
+  if (!vscodeView.tabsPanelHidden) problems.push("browser tab panel still visible in vscode view");
+  if (!vscodeView.times.some((t) => t.includes("小时前"))) problems.push(`times=${JSON.stringify(vscodeView.times)}`);
+  if (vscodeView.openCall?.uri !== "file:///d%3A/LH/WorkSpace/T81")
+    problems.push(`vscode open uri=${vscodeView.openCall?.uri}`);
+}
+
 if (themeSwitch.afterDark.mode !== "dark") problems.push(`dark mode not applied (${themeSwitch.afterDark.mode})`);
 if (themeSwitch.afterDark.bg === themeSwitch.before.bg) problems.push("dark mode did not change background");
 if (themeSwitch.afterGray.palette !== "warm-gray") problems.push(`palette=${themeSwitch.afterGray.palette}`);
@@ -410,7 +464,7 @@ if (!expandKey.collapsed || expandKey.collapsed >= expandKey.expanded)
 
 console.log(
   JSON.stringify(
-    { snapshot, treeToggle, expandKey, nowPanel, themeSwitch, dupView, search, openCall, shiftEnter, problems },
+    { snapshot, treeToggle, expandKey, nowPanel, themeSwitch, dupView, vscodeView, search, openCall, shiftEnter, problems },
     null,
     2,
   ),

@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import {
   Bookmark,
+  CodeXml,
   Folder,
   History,
   Layers,
@@ -36,10 +37,12 @@ const ICONS = {
   starred: Star,
   recent: History,
   duplicates: Layers,
+  vscode: CodeXml,
 } as const;
 
 const libraryKeys: NavKey[] = ["all", "bookmark_bar", "other", "synced", "workspaces_v2"];
 const mineKeys: NavKey[] = ["starred", "recent", "duplicates"];
+const toolKeys: NavKey[] = ["vscode"];
 
 const library = computed(() =>
   libraryKeys
@@ -48,6 +51,11 @@ const library = computed(() =>
 );
 const mine = computed(() =>
   mineKeys
+    .map((key) => props.items.find((item) => item.key === key))
+    .filter((item): item is NavItem => !!item),
+);
+const tools = computed(() =>
+  toolKeys
     .map((key) => props.items.find((item) => item.key === key))
     .filter((item): item is NavItem => !!item),
 );
@@ -80,6 +88,24 @@ const mine = computed(() =>
         <div class="nav-group-items">
           <button
             v-for="item in mine"
+            :key="item.key"
+            class="nav-item"
+            :class="{ active: nav === item.key }"
+            @click="emit('select', item.key)"
+          >
+            <span class="nav-icon">
+              <component :is="ICONS[item.key]" :size="19" :stroke-width="1.8" />
+            </span>
+            <span class="nav-label">{{ item.label }}</span>
+            <span class="nav-count">{{ item.count }}</span>
+          </button>
+        </div>
+      </div>
+      <div class="nav-group">
+        <span class="nav-group-label">工具</span>
+        <div class="nav-group-items">
+          <button
+            v-for="item in tools"
             :key="item.key"
             class="nav-item"
             :class="{ active: nav === item.key }"

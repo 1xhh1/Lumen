@@ -65,3 +65,27 @@ export function addBookmark(
 export function exportBookmarks(): Promise<string> {
   return invoke<string>("export_bookmarks");
 }
+
+export interface VscodeEntry {
+  uri: string;
+  name: string;
+  path: string;
+  kind: string;
+  remoteHost: string;
+  lastUsedMs: number;
+  exists: boolean;
+}
+
+export interface VscodeSnapshot {
+  entries: VscodeEntry[];
+  installed: boolean;
+  source: string;
+}
+
+export function vscodeRecent(): Promise<VscodeSnapshot> {
+  return invoke<VscodeSnapshot>("vscode_recent");
+}
+
+export function vscodeOpen(uri: string, kind: string): Promise<void> {
+  return invoke<void>("vscode_open", { uri, kind });
+}

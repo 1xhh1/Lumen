@@ -1,10 +1,12 @@
 mod bookmarks;
 mod open;
 mod page;
+mod vscode;
 
 use bookmarks::Snapshot;
 use page::{AddResult, EdgeTabs};
 use std::path::PathBuf;
+use vscode::VscodeSnapshot;
 
 #[tauri::command]
 fn scan_bookmarks() -> Snapshot {
@@ -52,9 +54,29 @@ fn export_bookmarks() -> Result<String, String> {
     bookmarks::export_html()
 }
 
+#[tauri::command]
+fn vscode_recent() -> VscodeSnapshot {
+    vscode::recent()
+}
+
+#[tauri::command]
+fn vscode_open(uri: String, kind: String) -> Result<(), String> {
+    vscode::open(&uri, &kind)
+}
+
 /// Exposed for the `--dump-bookmarks` CLI flag in `main.rs`.
 pub fn dump_bookmarks() -> Snapshot {
     bookmarks::scan_cached()
+}
+
+/// Exposed for the `--dump-vscode` CLI flag in `main.rs`.
+pub fn dump_vscode() -> VscodeSnapshot {
+    vscode::recent()
+}
+
+/// Exposed for the `--open-vscode` CLI flag in `main.rs`.
+pub fn open_vscode(uri: &str, kind: &str) -> Result<(), String> {
+    vscode::open(uri, kind)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -68,7 +90,9 @@ pub fn run() {
             edge_running,
             edge_tabs,
             add_bookmark,
-            export_bookmarks
+            export_bookmarks,
+            vscode_recent,
+            vscode_open
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

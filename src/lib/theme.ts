@@ -1,8 +1,8 @@
 export type Palette = "mango" | "warm-gray";
 export type Mode = "light" | "dark" | "system";
 
-const PALETTE_KEY = "mangobook.palette";
-const MODE_KEY = "mangobook.mode";
+const PALETTE_KEY = "beacon.palette";
+const MODE_KEY = "beacon.mode";
 
 export interface ThemeState {
   palette: Palette;
