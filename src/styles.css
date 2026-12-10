@@ -1002,6 +1002,119 @@ kbd {
   line-height: 1.6;
 }
 
+/* ---------- detected-input action card ---------- */
+.act {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 56px;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in oklab, var(--primary) 30%, var(--border));
+  border-radius: 11px;
+  background: linear-gradient(
+    120deg,
+    color-mix(in oklab, var(--primary) 9%, var(--card)),
+    var(--card)
+  );
+  transition: box-shadow 130ms ease, border-color 130ms ease;
+}
+
+.act.is-selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 15%, transparent);
+}
+
+.act.is-busy {
+  opacity: 0.65;
+}
+
+.act__badge {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--primary-foreground);
+  background: linear-gradient(150deg, var(--primary), color-mix(in oklab, var(--primary) 60%, var(--foreground)));
+}
+
+.act__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.act__title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.act__sub {
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 0.625rem;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.act__actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.act__primary,
+.act__alt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 0.6875rem;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.act__primary {
+  border: 1px solid transparent;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 600;
+}
+
+.act__primary:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--primary) 88%, var(--foreground));
+}
+
+.act__alt {
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted-foreground);
+}
+
+.act__alt:hover:not(:disabled) {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.act__primary:disabled,
+.act__alt:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 /* ---------- VS Code workspace rows ---------- */
 .vrow {
   display: flex;
@@ -1321,6 +1434,91 @@ kbd {
   font-size: 11px;
   color: var(--muted-foreground);
   transition: background 120ms ease, color 120ms ease;
+}
+
+.theme__title--spaced {
+  margin-top: 14px;
+}
+
+.switchrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 11px;
+  color: var(--foreground);
+  cursor: pointer;
+}
+
+.switchrow input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.switchrow__box {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  flex: none;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--muted-foreground) 45%, transparent);
+  transition: background 140ms ease;
+}
+
+.switchrow__box::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--card);
+  transition: transform 140ms ease;
+}
+
+.switchrow input:checked + .switchrow__box {
+  background: var(--primary);
+}
+
+.switchrow input:checked + .switchrow__box::after {
+  transform: translateX(12px);
+}
+
+.fieldrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.fieldrow__label {
+  flex: none;
+}
+
+.fieldrow__input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
+  font-size: 10px;
+  outline: none;
+}
+
+.fieldrow__input:focus {
+  border-color: var(--ring);
+}
+
+.hintrow {
+  margin-top: 9px;
+  font-size: 10px;
+  color: var(--muted-foreground);
 }
 
 .mode.is-active {

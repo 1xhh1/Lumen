@@ -97,3 +97,23 @@ export function vscodeRecent(force = false): Promise<VscodeSnapshot> {
 export function vscodeOpen(uri: string, kind: string): Promise<void> {
   return invoke<void>("vscode_open", { uri, kind });
 }
+
+export interface SshHost {
+  alias: string;
+  hostname: string;
+  user: string;
+}
+
+export type PathMode = "explorer" | "vscode" | "terminal" | "reveal";
+
+export function sshHosts(): Promise<SshHost[]> {
+  return invoke<SshHost[]>("ssh_hosts");
+}
+
+export function sshOpen(host: string, mode: "terminal" | "vscode"): Promise<void> {
+  return invoke<void>("ssh_open", { host, mode });
+}
+
+export function openPath(path: string, mode: PathMode): Promise<void> {
+  return invoke<void>("open_path", { path, mode });
+}

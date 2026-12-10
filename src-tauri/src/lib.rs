@@ -1,11 +1,14 @@
+mod actions;
 mod bookmarks;
 mod open;
 mod page;
 mod vscode;
 
+use actions::SshHost;
 use bookmarks::Snapshot;
 use page::{AddResult, EdgeTabs};
 use std::path::PathBuf;
+use tauri::{Emitter, Manager};
 use vscode::VscodeSnapshot;
 
 // Blocking work is pushed onto the blocking pool: a synchronous Tauri command
@@ -92,6 +95,38 @@ async fn vscode_open(uri: String, kind: String) -> Result<(), String> {
         .unwrap_or_else(|err| Err(format!("启动线程失败：{err}")))
 }
 
+/// Hiding through the window plugin needed capability wiring and could fail
+/// silently; a dedicated command is deterministic.
+#[tauri::command]
+fn hide_window(app: tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+}
+
+/// Opens a local folder/file: "explorer" | "vscode" | "terminal" | "reveal".
+#[tauri::command]
+async fn open_path(path: String, mode: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || actions::open_path(&path, &mode))
+        .await
+        .unwrap_or_else(|err| Err(format!("启动线程失败：{err}")))
+}
+
+#[tauri::command]
+async fn ssh_hosts() -> Vec<SshHost> {
+    tauri::async_runtime::spawn_blocking(actions::ssh_hosts)
+        .await
+        .unwrap_or_default()
+}
+
+/// Opens an SSH target in a terminal, or as a VS Code remote window.
+#[tauri::command]
+async fn ssh_open(host: String, mode: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || actions::ssh_open(&host, &mode))
+        .await
+        .unwrap_or_else(|err| Err(format!("启动线程失败：{err}")))
+}
+
 /// Exposed for the `--dump-bookmarks` CLI flag in `main.rs`.
 pub fn dump_bookmarks() -> Snapshot {
     bookmarks::scan_cached()
@@ -107,9 +142,202 @@ pub fn open_vscode(uri: &str, kind: &str) -> Result<(), String> {
     vscode::open(uri, kind)
 }
 
+/// Summon/dismiss key. Registered from Rust so it works without the window
+/// having focus, which is the whole point of a launcher.
+const HOTKEY: &str = "CommandOrControl+Alt+Space";
+
+#[cfg(windows)]
+mod win32 {
+    extern "system" {
+        pub fn GetForegroundWindow() -> isize;
+        pub fn SetForegroundWindow(hwnd: isize) -> i32;
+        pub fn SetFocus(hwnd: isize) -> isize;
+        pub fn GetFocus() -> isize;
+        pub fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+        pub fn GetCurrentProcessId() -> u32;
+        pub fn GetCurrentThreadId() -> u32;
+        pub fn AttachThreadInput(attach: u32, to: u32, attach_flag: i32) -> i32;
+        pub fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+        pub fn EnumChildWindows(
+            parent: isize,
+            callback: Option<extern "system" fn(isize, isize) -> i32>,
+            param: isize,
+        ) -> i32;
+        pub fn GetClassNameW(hwnd: isize, buffer: *mut u16, capacity: i32) -> i32;
+        pub fn keybd_event(key: u8, scan: u8, flags: u32, extra: usize);
+        /// Undocumented but stable: what Alt-Tab itself uses, not subject to the
+        /// foreground lock that blocks SetForegroundWindow for background apps.
+        pub fn SwitchToThisWindow(hwnd: isize, alt_tab: i32);
+    }
+
+    pub const HWND_TOPMOST: isize = -1;
+    pub const HWND_NOTOPMOST: isize = -2;
+    pub const SWP_NOMOVE: u32 = 0x0002;
+    pub const SWP_NOSIZE: u32 = 0x0001;
+}
+
+/// WebView2 splits input across three child windows: "WRY_WEBVIEW", the
+/// controller (`Chrome_WidgetWin_0`, same process) and the renderer
+/// (`Chrome_RenderWidgetHostHWND`, WebView2 process). `SetFocus` is only legal
+/// for windows owned by the calling thread, so the controller comes first.
+#[cfg(windows)]
+fn find_focus_target(parent: isize) -> Option<isize> {
+    struct Search {
+        own_pid: u32,
+        controller: Option<isize>,
+        renderer: Option<isize>,
+    }
+    extern "system" fn visit(child: isize, param: isize) -> i32 {
+        let search = unsafe { &mut *(param as *mut Search) };
+        let mut buffer = [0u16; 128];
+        let len = unsafe { win32::GetClassNameW(child, buffer.as_mut_ptr(), buffer.len() as i32) };
+        if len <= 0 {
+            return 1;
+        }
+        let class = String::from_utf16_lossy(&buffer[..len as usize]);
+        if class.starts_with("Chrome_WidgetWin") {
+            let mut pid = 0u32;
+            unsafe { win32::GetWindowThreadProcessId(child, &mut pid) };
+            if pid == search.own_pid {
+                search.controller = Some(child);
+                return 0;
+            }
+        }
+        if class.contains("RenderWidgetHost") {
+            search.renderer = Some(child);
+        }
+        1
+    }
+
+    let mut search = Search {
+        own_pid: unsafe { win32::GetCurrentProcessId() },
+        controller: None,
+        renderer: None,
+    };
+    unsafe {
+        win32::EnumChildWindows(
+            parent,
+            Some(visit),
+            &mut search as *mut Search as isize,
+        );
+    }
+    search.controller.or(search.renderer)
+}
+
+/// Summoning from a global shortcut happens while another window is foreground,
+/// and Windows refuses focus changes from background processes. Attaching to the
+/// foreground thread (plus a topmost bounce) is what actually moves keyboard
+/// focus into the webview, so typing works without clicking first.
+#[cfg(windows)]
+fn focus_webview(hwnd: isize) {
+    unsafe {
+        let foreground = win32::GetForegroundWindow();
+        let mut foreground_pid = 0u32;
+        let foreground_thread = win32::GetWindowThreadProcessId(foreground, &mut foreground_pid);
+        let ours = win32::GetCurrentThreadId();
+        let attached = foreground_thread != 0
+            && foreground_thread != ours
+            && win32::AttachThreadInput(foreground_thread, ours, 1) != 0;
+
+        // Windows refuses foreground changes from background processes unless the
+        // current input queue just saw an ALT event; this is the standard unlock.
+        win32::keybd_event(0x12, 0, 0, 0);
+        win32::keybd_event(0x12, 0, 0x0002, 0);
+
+        win32::SetWindowPos(
+            hwnd,
+            win32::HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            win32::SWP_NOMOVE | win32::SWP_NOSIZE,
+        );
+        win32::SwitchToThisWindow(hwnd, 1);
+        win32::SetForegroundWindow(hwnd);
+        win32::SetWindowPos(
+            hwnd,
+            win32::HWND_NOTOPMOST,
+            0,
+            0,
+            0,
+            0,
+            win32::SWP_NOMOVE | win32::SWP_NOSIZE,
+        );
+
+        if let Some(host) = find_focus_target(hwnd) {
+            // The renderer lives in the WebView2 process; SetFocus only works
+            // when the calling thread shares its input queue.
+            let mut host_pid = 0u32;
+            let host_thread = win32::GetWindowThreadProcessId(host, &mut host_pid);
+            let attached_host = host_thread != 0
+                && host_thread != ours
+                && win32::AttachThreadInput(ours, host_thread, 1) != 0;
+            win32::SetFocus(host);
+            if attached_host {
+                win32::AttachThreadInput(ours, host_thread, 0);
+            }
+        }
+
+        if attached {
+            win32::AttachThreadInput(foreground_thread, ours, 0);
+        }
+    }
+}
+
+/// `is_focused()` can lag behind the real Win32 foreground window, which made
+/// the hotkey occasionally re-show instead of hiding. Compare handles instead.
+fn window_is_foreground(window: &tauri::WebviewWindow) -> bool {
+    #[cfg(windows)]
+    {
+        if let Ok(hwnd) = window.hwnd() {
+            return unsafe { win32::GetForegroundWindow() } == hwnd.0 as isize;
+        }
+    }
+    window.is_focused().unwrap_or(false)
+}
+
+fn toggle_window(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    if window_is_foreground(&window) {
+        let _ = window.hide();
+        return;
+    }
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        focus_webview(hwnd.0 as isize);
+    }
+    // Let the UI clear the previous query and focus the search box.
+    let _ = window.emit("lumen://shown", ());
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        // Window and focus operations must run on the UI thread;
+                        // from the shortcut thread Windows silently refuses focus.
+                        let handle = app.clone();
+                        let _ = app.run_on_main_thread(move || toggle_window(&handle));
+                    }
+                })
+                .build(),
+        )
+        .setup(|app| {
+            use tauri_plugin_global_shortcut::GlobalShortcutExt;
+            if let Err(err) = app.global_shortcut().register(HOTKEY) {
+                eprintln!("global hotkey registration failed: {err}");
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             scan_bookmarks,
             bookmarks_revision,
@@ -121,7 +349,11 @@ pub fn run() {
             add_bookmark,
             export_bookmarks,
             vscode_recent,
-            vscode_open
+            vscode_open,
+            hide_window,
+            open_path,
+            ssh_hosts,
+            ssh_open
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
