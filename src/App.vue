@@ -119,6 +119,7 @@ const bookmarks = computed<Bookmark[]>(() => snapshot.value?.bookmarks ?? []);
 const warnings = computed<string[]>(() => snapshot.value?.warnings ?? []);
 const profileCount = computed(() => snapshot.value?.profiles.length ?? 0);
 const searching = computed(() => query.value.trim().length > 0);
+const isVscodeView = computed(() => nav.value.startsWith("vscode"));
 
 const compareBookmarks = (a: Bookmark, b: Bookmark) => {
   const starA = favorites.value.has(a.url) ? 0 : 1;
@@ -177,16 +178,21 @@ const defaultProfile = computed(() => snapshot.value?.profiles[0]?.dir ?? "Defau
 const rows = computed<Row[]>(() => {
   const text = query.value.trim();
 
-  if (nav.value === "vscode") {
+  if (isVscodeView.value) {
     const term = text.toLowerCase();
+    const scoped = vscodeEntries.value.filter((entry) => {
+      if (nav.value === "vscodeRemote") return entry.kind.startsWith("remote");
+      if (nav.value === "vscodeWorkspace") return entry.kind === "workspace";
+      return true;
+    });
     const list = term
-      ? vscodeEntries.value.filter(
+      ? scoped.filter(
           (entry) =>
             entry.name.toLowerCase().includes(term) ||
             entry.path.toLowerCase().includes(term) ||
             entry.remoteHost.toLowerCase().includes(term),
         )
-      : vscodeEntries.value;
+      : scoped;
     return list.map((entry) => ({ kind: "vscode" as const, entry, depth: 0 }));
   }
 
@@ -247,6 +253,8 @@ const counts = computed(() => {
     recent: recent.value.filter((entry) => recentValid.has(entry.url)).length,
     duplicates: bookmarks.value.filter((bookmark) => bookmark.duplicates > 0).length,
     vscode: vscodeEntries.value.length,
+    vscodeRemote: vscodeEntries.value.filter((entry) => entry.kind.startsWith("remote")).length,
+    vscodeWorkspace: vscodeEntries.value.filter((entry) => entry.kind === "workspace").length,
   };
 });
 
@@ -267,14 +275,18 @@ const navItems = computed(() => {
   items.push({ key: "starred", label: "我的收藏", count: counts.value.starred });
   items.push({ key: "recent", label: "最近打开", count: counts.value.recent });
   items.push({ key: "duplicates", label: "重复链接", count: counts.value.duplicates });
-  items.push({ key: "vscode", label: "VSCode 项目", count: counts.value.vscode });
+  items.push({ key: "vscode", label: "全部项目", count: counts.value.vscode });
+  items.push({ key: "vscodeRemote", label: "远程会话", count: counts.value.vscodeRemote });
+  items.push({ key: "vscodeWorkspace", label: "工作区文件", count: counts.value.vscodeWorkspace });
   return items;
 });
 
 const subtitle = computed(() => {
   if (!snapshot.value) return "";
-  if (nav.value === "vscode") {
-    return `${vscodeEntries.value.length} 个 VS Code 工作区`;
+  if (isVscodeView.value) {
+    const unit =
+      nav.value === "vscodeRemote" ? "个远程会话" : nav.value === "vscodeWorkspace" ? "个工作区文件" : "个 VS Code 项目";
+    return `${rows.value.length} ${unit}`;
   }
   return `${bookmarks.value.length} 条书签 · ${folderCount.value} 个文件夹`;
 });
@@ -318,7 +330,7 @@ async function loadVscode() {
 
 async function refresh() {
   refreshing.value = true;
-  await Promise.all([load(true), nav.value === "vscode" ? loadVscode() : Promise.resolve()]);
+  await Promise.all([load(true), isVscodeView.value ? loadVscode() : Promise.resolve()]);
   refreshing.value = false;
 }
 
@@ -401,7 +413,7 @@ function selectNav(key: NavKey) {
   nav.value = key;
   query.value = "";
   selected.value = 0;
-  if (key === "vscode") {
+  if (key.startsWith("vscode")) {
     if (!vscodeLoaded.value) void loadVscode();
   } else {
     resetExpansion();
@@ -622,6 +634,9 @@ onMounted(async () => {
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("blur", onWindowBlur);
   window.addEventListener("focus", onWindowFocus);
+  // Boot on the bookmark tree; a stray click while the window is being created
+  // must not leave the app parked on another section.
+  nav.value = "all";
   await load(true);
   // Sidebar counts for the VS Code section; cheap directory scan.
   void loadVscode();
@@ -698,13 +713,16 @@ onBeforeUnmount(() => {
           <span v-else-if="nav === 'recent'">按打开时间排序 · {{ rows.length }} 条</span>
           <span v-else-if="nav === 'starred'">我的收藏 · {{ rows.length }} 条</span>
           <span v-else-if="nav === 'duplicates'">同一链接被重复收藏 · {{ rows.length }} 条</span>
-          <span v-else-if="nav === 'vscode'">
-            VS Code 工作区 · {{ rows.length }} 个<template v-if="!vscodeInstalled">（未检测到安装）</template>
+          <span v-else-if="isVscodeView">
+            {{
+              nav === "vscodeRemote" ? "远程 SSH 会话" : nav === "vscodeWorkspace" ? "工作区文件" : "VS Code 项目"
+            }}
+            · {{ rows.length }} 个<template v-if="!vscodeInstalled">（未检测到安装）</template>
           </span>
           <span v-else>目录树 · {{ folderCount }} 个文件夹 / {{ rows.length }} 行</span>
 
           <button
-            v-if="!searching && nav !== 'recent' && nav !== 'starred' && nav !== 'duplicates' && nav !== 'vscode'"
+            v-if="!searching && nav !== 'recent' && nav !== 'starred' && nav !== 'duplicates' && !isVscodeView"
             class="linkbtn"
             title="Ctrl+E"
             @click="allExpanded ? collapseAll() : expandAll()"
@@ -737,7 +755,7 @@ onBeforeUnmount(() => {
         </div>
 
         <CurrentPage
-          v-if="nav !== 'vscode'"
+          v-if="!isVscodeView"
           :folders="folderOptions"
           :profile="defaultProfile"
           @notify="showToast"
@@ -784,7 +802,7 @@ onBeforeUnmount(() => {
                       ? "打开过的书签会按时间出现在这里。"
                       : nav === "duplicates"
                         ? "没有发现重复收藏的链接，很干净。"
-                        : nav === "vscode"
+                        : isVscodeView
                           ? vscodeInstalled
                             ? "还没有 VS Code 工作区记录；在 VS Code 里打开一个项目后就会出现在这里。"
                             : "未检测到 VS Code（Code.exe），请先安装。"

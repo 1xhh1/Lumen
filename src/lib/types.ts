@@ -27,7 +27,7 @@ export interface Snapshot {
 }
 
 export type RootFilter = "all" | "bookmark_bar" | "other" | "synced" | "workspaces_v2";
-export type NavKey = RootFilter | "starred" | "recent" | "duplicates" | "vscode";
+export type NavKey = RootFilter | "starred" | "recent" | "duplicates" | "vscode" | "vscodeRemote" | "vscodeWorkspace";
 export type OpenMode = "edge" | "default";
 
 export interface SearchHit {
