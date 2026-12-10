@@ -170,6 +170,9 @@ window.__TAURI_INTERNALS__ = {
           lastUsedMs: Date.now() - 86_400_000, exists: true },
         { uri: "file:///d%3A/gone", name: "gone", path: "D:\gone",
           kind: "folder", remoteHost: "", lastUsedMs: 0, exists: false },
+        { uri: "file:///d%3A/LH/ws/team.code-workspace", name: "team",
+          path: "D:\LH\ws\team.code-workspace", kind: "workspace", remoteHost: "",
+          lastUsedMs: Date.now() - 7_200_000, exists: true },
       ],
     });
     if (cmd === "vscode_open") return Promise.resolve(null);
@@ -295,7 +298,7 @@ const dupView = await evaluate(`(async () => {
 
 // VS Code view: recent workspaces, remote badge, missing badge, open call.
 const vscodeView = await evaluate(`(async () => {
-  const item = [...document.querySelectorAll('.nav-item')].find(n => n.textContent.includes('VSCode 项目'));
+  const item = [...document.querySelectorAll('.nav-item')].find(n => n.textContent.includes('全部项目'));
   if (!item) return { ok: false, reason: 'no-nav-item' };
   item.click();
   await new Promise(r => setTimeout(r, 350));
@@ -316,6 +319,17 @@ const vscodeView = await evaluate(`(async () => {
   await new Promise(r => setTimeout(r, 250));
   const calls = (window.__CALLS__ || []).filter(c => c.cmd === 'vscode_open');
   result.openCall = calls[0]?.args ?? null;
+
+  const clickNav = async (label, ms = 260) => {
+    const item = [...document.querySelectorAll('.nav-item')].find(n => n.textContent.includes(label));
+    item?.click();
+    await new Promise(r => setTimeout(r, ms));
+  };
+  await clickNav('远程会话');
+  result.remoteRows = document.querySelectorAll('.vrow').length;
+  await clickNav('工作区文件');
+  result.workspaceRows = document.querySelectorAll('.vrow').length;
+
   const back = [...document.querySelectorAll('.nav-item')].find(n => n.textContent.includes('全部书签'));
   back?.click();
   await new Promise(r => setTimeout(r, 250));
@@ -409,7 +423,8 @@ if (snapshot.nav.length < 5) problems.push(`nav items=${snapshot.nav.length}`);
 if (snapshot.navIconCount < 5) problems.push(`nav icons=${snapshot.navIconCount}`);
 if (snapshot.navIconMin < 16) problems.push(`nav icon too small=${snapshot.navIconMin}px`);
 if (snapshot.sidebarWidth !== 256) problems.push(`sidebar width=${snapshot.sidebarWidth}`);
-if (!snapshot.navGroupLabels.includes("书签库")) problems.push(`group labels=${snapshot.navGroupLabels}`);
+if (!snapshot.navGroupLabels.includes("书签")) problems.push(`group labels=${snapshot.navGroupLabels}`);
+if (!snapshot.navGroupLabels.includes("VSCode")) problems.push(`group labels=${snapshot.navGroupLabels}`);
 if (snapshot.activeMarker !== "relative") problems.push("active nav marker missing");
 if (snapshot.maxIndent <= snapshot.minIndent) problems.push(`no tree indentation (${snapshot.minIndent}..${snapshot.maxIndent})`);
 if (!/^(rgb|oklch)/.test(snapshot.bodyBg ?? "") || snapshot.bodyBg === "rgb(42, 43, 43)")
@@ -445,7 +460,9 @@ if (nowPanel.addCall?.url !== "https://example.org/second")
 
 if (!vscodeView.ok) problems.push(`vscode view: ${vscodeView.reason}`);
 else {
-  if (vscodeView.rows !== 3) problems.push(`vscode rows=${vscodeView.rows}`);
+  if (vscodeView.rows !== 4) problems.push(`vscode rows=${vscodeView.rows}`);
+  if (vscodeView.remoteRows !== 1) problems.push(`remote sub-view rows=${vscodeView.remoteRows}`);
+  if (vscodeView.workspaceRows !== 1) problems.push(`workspace sub-view rows=${vscodeView.workspaceRows}`);
   if (vscodeView.remoteTags !== 1) problems.push(`remote tags=${vscodeView.remoteTags}`);
   if (vscodeView.missingTags !== 1) problems.push(`missing tags=${vscodeView.missingTags}`);
   if (!vscodeView.segmentedHidden) problems.push("browser switch still visible in vscode view");
