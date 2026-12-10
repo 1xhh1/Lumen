@@ -7,6 +7,7 @@ import FolderRow from "./components/FolderRow.vue";
 import CurrentPage from "./components/OpenTabs.vue";
 import VscodeRow from "./components/VscodeRow.vue";
 import {
+  bookmarksRevision,
   exportBookmarks,
   openBookmark,
   openBookmarksFolder,
@@ -317,9 +318,9 @@ async function load(initial = false) {
   }
 }
 
-async function loadVscode() {
+async function loadVscode(force = false) {
   try {
-    const snapshot = await vscodeRecent();
+    const snapshot = await vscodeRecent(force);
     vscodeEntries.value = snapshot.entries;
     vscodeInstalled.value = snapshot.installed;
     vscodeLoaded.value = true;
@@ -330,7 +331,7 @@ async function loadVscode() {
 
 async function refresh() {
   refreshing.value = true;
-  await Promise.all([load(true), isVscodeView.value ? loadVscode() : Promise.resolve()]);
+  await Promise.all([load(true), isVscodeView.value ? loadVscode(true) : Promise.resolve()]);
   refreshing.value = false;
 }
 
@@ -594,12 +595,24 @@ watch(selected, async () => {
 });
 
 // ---- idle polling: only while the window is visible and focused ----------
+/**
+ * Idle cycles only fetch the file fingerprint; the full index (and the list
+ * re-render it causes) happens solely when Edge actually changed the file.
+ */
+async function pollOnce() {
+  if (!active) return;
+  try {
+    const revision = await bookmarksRevision();
+    if (snapshot.value && revision === snapshot.value.revision) return;
+    await load();
+  } catch {
+    // A transient read error is fine; the next tick retries.
+  }
+}
+
 function startPolling() {
   if (pollTimer !== undefined) return;
-  pollTimer = window.setInterval(() => {
-    if (!active) return;
-    void load();
-  }, POLL_MS);
+  pollTimer = window.setInterval(() => void pollOnce(), POLL_MS);
 }
 
 function stopPolling() {
@@ -611,7 +624,7 @@ function stopPolling() {
 function onVisibility() {
   const visible = document.visibilityState === "visible";
   if (visible && active) {
-    void load();
+    void pollOnce();
     startPolling();
   } else {
     stopPolling();
@@ -625,7 +638,7 @@ function onWindowBlur() {
 
 function onWindowFocus() {
   active = true;
-  void load();
+  void pollOnce();
   startPolling();
 }
 

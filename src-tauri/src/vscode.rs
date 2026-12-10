@@ -1,5 +1,7 @@
 use serde::Serialize;
 use std::cmp::Ordering;
+use std::sync::Mutex;
+use std::time::Instant;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -224,6 +226,28 @@ fn read_workspace_uri(dir: &Path) -> Option<String> {
         .map(|value| value.to_string())
 }
 
+/// Every click into the VS Code section used to walk ~100 workspace folders on
+/// the UI thread. Keep the result briefly so navigation stays instant.
+static CACHE: Mutex<Option<(Instant, VscodeSnapshot)>> = Mutex::new(None);
+const CACHE_TTL_MS: u128 = 15_000;
+
+pub fn recent_cached(force: bool) -> VscodeSnapshot {
+    if !force {
+        if let Ok(guard) = CACHE.lock() {
+            if let Some((stamp, snapshot)) = guard.as_ref() {
+                if stamp.elapsed().as_millis() < CACHE_TTL_MS {
+                    return snapshot.clone();
+                }
+            }
+        }
+    }
+    let snapshot = recent();
+    if let Ok(mut guard) = CACHE.lock() {
+        *guard = Some((Instant::now(), snapshot.clone()));
+    }
+    snapshot
+}
+
 pub fn recent() -> VscodeSnapshot {
     let roots = user_data_roots();
     if roots.is_empty() {
@@ -349,6 +373,18 @@ mod tests {
     fn names_folders_by_last_segment() {
         assert_eq!(display_name("folder", "D:\\LH\\WorkSpace\\T81"), "T81");
         assert_eq!(display_name("folder", "D:\\LH\\WorkSpace\\T81\\"), "T81");
+    }
+
+    #[test]
+    fn cached_scan_returns_the_same_result_within_the_ttl() {
+        // Walking ~100 workspace folders took ~96 ms; the cache is what keeps
+        // repeated clicks into the VS Code section instant.
+        let first = recent_cached(true);
+        let second = recent_cached(false);
+        assert_eq!(first.entries.len(), second.entries.len());
+        assert_eq!(first.source, second.source);
+        let forced = recent_cached(true);
+        assert_eq!(forced.entries.len(), first.entries.len());
     }
 
     #[test]

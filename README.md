@@ -81,6 +81,18 @@ Chromium 的 UI Automation 只暴露标签页**标题**，不暴露后台标签�
 - 若发现滚动不够顺滑，删掉 `--disable-gpu --disable-gpu-compositing` 两个参数重新打包即可，代价是内存回到 ~240MB。
 - 其余进程（6 个 `msedgewebview2` 子进程）是 WebView2 的固有开销，无法消除；想要 20–30MB 级别只有换成原生绘制（egui）UI，但那样就拿不到 MangoDisk 这套 Web 视觉了。
 
+## 界面响应性
+
+侧栏切换曾经偶尔卡顿，原因是几处**阻塞工作跑在 UI 线程上**（Tauri 的同步命令即主线程执行）：
+
+| 工作 | 耗时 | 处理 |
+| --- | --- | --- |
+| 扫描 VS Code 工作区（~100 个目录） | 96 ms / 次 | 改 `spawn_blocking` + 15 秒结果缓存 |
+| 解析书签文件 | 20 ms / 次 | 改 `spawn_blocking` |
+| 空闲轮询（每 20 秒） | 完整索引 + 全列表重渲染 | 只查文件指纹（mtime+size），变了才拉全量 |
+| 窗口获得焦点时重读标签页 | 起 PowerShell + 复制历史库 | 20 秒节流 |
+| 写入书签（含 0.9 秒校验） | ~1 s | 改 `spawn_blocking`，界面不冻结 |
+
 ## 快捷键
 
 | 按键 | 动作 |

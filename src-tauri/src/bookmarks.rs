@@ -365,6 +365,22 @@ pub fn scan() -> Snapshot {
     }
 }
 
+/// Fingerprint of the bookmark files, without parsing them. The UI polls this
+/// so an idle cycle costs a couple of `metadata` calls instead of a full index.
+pub fn current_revision() -> u64 {
+    let Some(user_data) = edge_user_data_dir() else {
+        return 0;
+    };
+    let files: Vec<(String, PathBuf)> = profile_dirs(&user_data)
+        .into_iter()
+        .map(|dir| {
+            let path = user_data.join(&dir).join("Bookmarks");
+            (dir, path)
+        })
+        .collect();
+    fingerprint(&files)
+}
+
 static CACHE: Mutex<Option<(u64, Snapshot)>> = Mutex::new(None);
 
 fn escape_html(text: &str) -> String {

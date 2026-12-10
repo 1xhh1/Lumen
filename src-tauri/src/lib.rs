@@ -8,9 +8,22 @@ use page::{AddResult, EdgeTabs};
 use std::path::PathBuf;
 use vscode::VscodeSnapshot;
 
+// Blocking work is pushed onto the blocking pool: a synchronous Tauri command
+// runs on the UI thread and would stall repaints (and the sidebar highlight).
 #[tauri::command]
-fn scan_bookmarks() -> Snapshot {
-    bookmarks::scan_cached()
+async fn scan_bookmarks() -> Snapshot {
+    tauri::async_runtime::spawn_blocking(bookmarks::scan_cached)
+        .await
+        .unwrap_or_default()
+}
+
+/// Just the mtime/size fingerprint, so the UI can poll without pulling the
+/// whole bookmark index across IPC every few seconds.
+#[tauri::command]
+async fn bookmarks_revision() -> u64 {
+    tauri::async_runtime::spawn_blocking(bookmarks::current_revision)
+        .await
+        .unwrap_or(0)
 }
 
 #[tauri::command]
@@ -45,23 +58,38 @@ async fn edge_tabs() -> EdgeTabs {
 }
 
 #[tauri::command]
-fn add_bookmark(url: String, title: String, folder_path: Vec<String>, profile: String) -> AddResult {
-    page::add_bookmark(&url, &title, &folder_path, &profile)
+async fn add_bookmark(
+    url: String,
+    title: String,
+    folder_path: Vec<String>,
+    profile: String,
+) -> AddResult {
+    // Writes a backup and sleeps ~1s to verify; must never run on the UI thread.
+    tauri::async_runtime::spawn_blocking(move || page::add_bookmark(&url, &title, &folder_path, &profile))
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
-fn export_bookmarks() -> Result<String, String> {
-    bookmarks::export_html()
+async fn export_bookmarks() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(bookmarks::export_html)
+        .await
+        .unwrap_or_else(|err| Err(format!("导出线程失败：{err}")))
 }
 
 #[tauri::command]
-fn vscode_recent() -> VscodeSnapshot {
-    vscode::recent()
+async fn vscode_recent(force: Option<bool>) -> VscodeSnapshot {
+    let force = force.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || vscode::recent_cached(force))
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
-fn vscode_open(uri: String, kind: String) -> Result<(), String> {
-    vscode::open(&uri, &kind)
+async fn vscode_open(uri: String, kind: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || vscode::open(&uri, &kind))
+        .await
+        .unwrap_or_else(|err| Err(format!("启动线程失败：{err}")))
 }
 
 /// Exposed for the `--dump-bookmarks` CLI flag in `main.rs`.
@@ -84,6 +112,7 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             scan_bookmarks,
+            bookmarks_revision,
             open_bookmark,
             open_bookmarks_folder,
             edge_available,
