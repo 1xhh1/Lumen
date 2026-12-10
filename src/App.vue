@@ -13,8 +13,10 @@ import {
   exportBookmarks,
   openBookmark,
   openBookmarksFolder,
+  openPath,
   scanBookmarks,
   sshHosts,
+  vscodeDirty,
   vscodeOpen,
   vscodeRecent,
   type FolderOption,
@@ -284,6 +286,27 @@ const rows = computed<Row[]>(() => {
   return hit ? [{ kind: "action" as const, detected: hit, depth: 0 }, ...base] : base;
 });
 
+async function onVscodeAction(
+  entry: VscodeEntry,
+  kind: "terminal" | "explorer" | "copy",
+) {
+  if (kind === "copy") {
+    try {
+      await navigator.clipboard.writeText(entry.path);
+      showToast("路径已复制");
+    } catch {
+      showToast("复制失败");
+    }
+    return;
+  }
+  try {
+    await openPath(entry.path, kind);
+    maybeHide();
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
 /** Stable list key per row kind; keeps Vue from rebuilding rows on reorder. */
 function rowKey(row: Row, index: number): string {
   if (row.kind === "folder") return `f:${row.key}`;
@@ -388,14 +411,34 @@ async function load(initial = false) {
   }
 }
 
+let dirtyToken = 0;
+
 async function loadVscode(force = false) {
   try {
+    // Two phases: the list appears as soon as the cheap scan lands, then the
+    // slow `git status` counts patch in without blocking the view.
     const snapshot = await vscodeRecent(force);
     vscodeEntries.value = snapshot.entries;
     vscodeInstalled.value = snapshot.installed;
     vscodeLoaded.value = true;
+    void loadDirty();
   } catch (err) {
     showToast(String(err));
+  }
+}
+
+async function loadDirty() {
+  const token = ++dirtyToken;
+  try {
+    const snapshot = await vscodeDirty();
+    if (token !== dirtyToken) return;
+    const byUri = new Map(snapshot.entries.map((entry) => [entry.uri, entry.gitDirty]));
+    vscodeEntries.value = vscodeEntries.value.map((entry) => ({
+      ...entry,
+      gitDirty: byUri.get(entry.uri) ?? entry.gitDirty,
+    }));
+  } catch {
+    // Dirty counts are cosmetic; leave the branches as they are.
   }
 }
 
@@ -737,10 +780,17 @@ onMounted(async () => {
     .catch(() => {});
   // The global hotkey summons the window; start each visit from a clean slate.
   try {
-    unlistenShown = await listen("lumen://shown", () => {
+      unlistenShown = await listen("lumen://shown", () => {
       query.value = "";
       selected.value = 0;
+      // The OS-level focus transfer into WebView2 is unreliable, so the page
+      // itself pulls keyboard focus back in on every summon.
       focusSearch();
+      requestAnimationFrame(() => {
+        focusSearch();
+        // If the webview never got the focus event, nudge it once more.
+        window.addEventListener("focus", focusSearch, { once: true });
+      });
     });
   } catch {
     // Not running under Tauri (browser preview).
@@ -946,6 +996,7 @@ onBeforeUnmount(() => {
                 :entry="row.entry"
                 :selected="index === selected"
                 @open="open(row)"
+                @action="(kind) => onVscodeAction(row.entry, kind)"
               />
               <BookmarkRow
                 v-else-if="row.kind === 'bookmark'"
