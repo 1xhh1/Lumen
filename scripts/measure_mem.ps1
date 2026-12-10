@@ -3,7 +3,7 @@
 
 param([int]$SettleSeconds = 8)
 
-$root = Get-Process beacon -ErrorAction SilentlyContinue | Select-Object -First 1
+$root = Get-Process lumen -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $root) {
   Write-Output "NO_PROCESS"
   exit 1

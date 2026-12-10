@@ -44,10 +44,10 @@ interface RecentEntry {
   ts: number;
 }
 
-const FAV_KEY = "beacon.favorites";
-const RECENT_KEY = "beacon.recent";
-const MODE_KEY = "beacon.openMode";
-const EXPANDED_KEY = "beacon.expanded";
+const FAV_KEY = "lumen.favorites";
+const RECENT_KEY = "lumen.recent";
+const MODE_KEY = "lumen.openMode";
+const EXPANDED_KEY = "lumen.expanded";
 
 /** Idle polling only runs while the window is visible and focused. */
 const POLL_MS = 20_000;

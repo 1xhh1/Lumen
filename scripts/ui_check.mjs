@@ -63,7 +63,7 @@ const server = createServer(async (req, res) => {
 await new Promise((r) => server.listen(webPort, "127.0.0.1", r));
 
 const appUrl = `http://127.0.0.1:${webPort}/`;
-const profileDir = mkdtempSync(join(tmpdir(), "beacon-ui-"));
+const profileDir = mkdtempSync(join(tmpdir(), "lumen-ui-"));
 
 const edge = spawn(
   EDGE,
@@ -211,6 +211,7 @@ const snapshot = await evaluate(`(() => {
     navIconCount: iconSizes.length,
     navIconMin: iconSizes.length ? Math.min(...iconSizes) : 0,
     navGroupLabels: [...document.querySelectorAll('.nav-group-label')].map(n => n.textContent.trim()),
+    vscodeLogoInNav: document.querySelectorAll('.nav-item svg path[fill="#007ACC"]').length,
     activeMarker: css('.nav-item.active', 'position'),
     minIndent: indent.length ? Math.min(...indent) : 0,
     maxIndent: indent.length ? Math.max(...indent) : 0,
@@ -305,6 +306,7 @@ const vscodeView = await evaluate(`(async () => {
     names: rows.map(r => r.querySelector('.vrow__name')?.textContent?.trim() ?? ''),
     remoteTags: document.querySelectorAll('.vtag--remote').length,
     missingTags: document.querySelectorAll('.vtag--missing').length,
+    logoTiles: document.querySelectorAll('.vrow__tile svg path[fill="#007ACC"]').length,
     paths: rows.map(r => r.querySelector('.vrow__path')?.textContent?.trim() ?? ''),
     times: rows.map(r => r.querySelector('.vrow__when')?.textContent?.trim() ?? ''),
     segmentedHidden: !document.querySelector('.segmented'),
@@ -396,7 +398,7 @@ edge.kill();
 server.close();
 
 const problems = [];
-if (snapshot.title !== "Beacon") problems.push(`title=${snapshot.title}`);
+if (snapshot.title !== "Lumen") problems.push(`title=${snapshot.title}`);
 if (snapshot.folders === 0) problems.push("tree view rendered no folders");
 if (snapshot.openFolders === 0) problems.push("no folder expanded by default");
 if (snapshot.rows === 0) problems.push("no bookmark rows rendered");

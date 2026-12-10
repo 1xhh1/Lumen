@@ -92,7 +92,7 @@ pub fn edge_tabs() -> EdgeTabs {
 }
 
 fn read_tabs_once() -> EdgeTabs {
-    let out_path = std::env::temp_dir().join(format!("beacon-tabs-{}.json", std::process::id()));
+    let out_path = std::env::temp_dir().join(format!("lumen-tabs-{}.json", std::process::id()));
     let _ = fs::remove_file(&out_path);
 
     let encoded = encode_command(SCRIPT);
@@ -284,7 +284,7 @@ fn history_titles(user_data: &Path) -> HashMap<String, String> {
         return out;
     }
     let stamp = format!("{}-{}", std::process::id(), now_millis());
-    let copy = std::env::temp_dir().join(format!("beacon-history-{stamp}.db"));
+    let copy = std::env::temp_dir().join(format!("lumen-history-{stamp}.db"));
     if fs::copy(&source, &copy).is_err() {
         return out;
     }
@@ -661,7 +661,7 @@ pub fn add_bookmark(url: &str, title: &str, folder_parts: &[String], profile: &s
             }
         }
     };
-    let tmp = file.with_extension("beacon-tmp");
+    let tmp = file.with_extension("lumen-tmp");
     if let Err(err) = fs::write(&tmp, &serialized) {
         return AddResult {
             ok: false,
@@ -713,7 +713,7 @@ fn backup_dir() -> PathBuf {
     let base = std::env::var("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir());
-    base.join("Beacon").join("backups")
+    base.join("Lumen").join("backups")
 }
 
 #[cfg(test)]
@@ -798,7 +798,7 @@ mod tests {
     #[test]
     fn add_bookmark_round_trip_in_temp_profile() {
         let _guard = ENV_LOCK.lock().unwrap();
-        let dir = std::env::temp_dir().join("beacon_add_test");
+        let dir = std::env::temp_dir().join("lumen_add_test");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("Default")).unwrap();
 
@@ -814,7 +814,7 @@ mod tests {
         let file = dir.join("Default").join("Bookmarks");
         fs::write(&file, serde_json::to_vec(&sample).unwrap()).unwrap();
 
-        std::env::set_var("BEACON_EDGE_USER_DATA", &dir);
+        std::env::set_var("LUMEN_EDGE_USER_DATA", &dir);
 
         let first = add_bookmark(
             "https://example.com/a",
@@ -842,14 +842,14 @@ mod tests {
         assert_eq!(children.len(), 1, "duplicate was written twice");
         assert_eq!(children[0]["url"], "https://example.com/a");
 
-        std::env::remove_var("BEACON_EDGE_USER_DATA");
+        std::env::remove_var("LUMEN_EDGE_USER_DATA");
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn export_html_writes_netscape_file() {
         let _guard = ENV_LOCK.lock().unwrap();
-        let root = std::env::temp_dir().join("beacon_export_test");
+        let root = std::env::temp_dir().join("lumen_export_test");
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("Default")).unwrap();
 
@@ -865,7 +865,7 @@ mod tests {
         });
         fs::write(root.join("Default").join("Bookmarks"), serde_json::to_vec(&sample).unwrap()).unwrap();
 
-        std::env::set_var("BEACON_EDGE_USER_DATA", &root);
+        std::env::set_var("LUMEN_EDGE_USER_DATA", &root);
         std::env::set_var("USERPROFILE", &root);
 
         let path = crate::bookmarks::export_html().expect("export failed");
@@ -875,7 +875,7 @@ mod tests {
         assert!(html.contains("HREF=\"https://www.rust-lang.org/\""));
         assert!(html.contains("Rust &lt;lang&gt;"));
 
-        std::env::remove_var("BEACON_EDGE_USER_DATA");
+        std::env::remove_var("LUMEN_EDGE_USER_DATA");
         std::env::remove_var("USERPROFILE");
         let _ = fs::remove_dir_all(&root);
     }
