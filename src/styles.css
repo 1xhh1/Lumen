@@ -992,6 +992,135 @@ kbd {
   line-height: 1.6;
 }
 
+/* ---------- VS Code workspace rows ---------- */
+.vrow {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 52px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
+}
+
+.vrow:hover {
+  background: color-mix(in oklab, var(--muted) 55%, transparent);
+}
+
+.vrow.is-selected {
+  background: var(--card);
+  border-color: color-mix(in oklab, var(--primary) 22%, var(--border));
+  box-shadow: var(--shadow-subtle);
+}
+
+.vrow.is-missing .vrow__name {
+  color: var(--muted-foreground);
+}
+
+.vrow__tile {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  color: oklch(0.42 0.1 var(--accent-hue, 265));
+  background: oklch(0.95 0.035 var(--accent-hue, 265));
+}
+
+.vrow__tile.is-remote {
+  color: oklch(0.99 0.01 90);
+  background: linear-gradient(150deg, oklch(0.62 0.16 265), oklch(0.5 0.17 285));
+}
+
+:root[data-theme="dark"] .vrow__tile {
+  color: oklch(0.86 0.09 var(--accent-hue, 265));
+  background: oklch(0.34 0.05 var(--accent-hue, 265));
+}
+
+:root[data-theme="dark"] .vrow__tile.is-remote {
+  color: oklch(0.98 0.01 90);
+  background: linear-gradient(150deg, oklch(0.55 0.15 265), oklch(0.45 0.16 285));
+}
+
+.vrow__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.vrow__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vrow__name {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vrow__path {
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 0.625rem;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vrow__side {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vrow__when {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in oklab, var(--muted-foreground) 85%, transparent);
+}
+
+.vtag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  line-height: 14px;
+  color: var(--muted-foreground);
+  background: color-mix(in oklab, var(--muted) 90%, transparent);
+}
+
+.vtag--remote {
+  color: oklch(0.45 0.14 265);
+  background: color-mix(in oklab, oklch(0.62 0.16 265) 16%, transparent);
+}
+
+:root[data-theme="dark"] .vtag--remote {
+  color: oklch(0.82 0.1 265);
+}
+
+.vtag--missing {
+  color: oklch(0.5 0.14 55);
+  background: color-mix(in oklab, oklch(0.7 0.15 70) 18%, transparent);
+}
+
+:root[data-theme="dark"] .vtag--missing {
+  color: oklch(0.84 0.12 70);
+}
+
 /* ---------- scrollbar ---------- */
 .list::-webkit-scrollbar,
 .sidebar::-webkit-scrollbar {

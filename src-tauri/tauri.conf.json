@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "MangoBook",
+  "productName": "Beacon",
   "version": "0.1.0",
-  "identifier": "com.mangobook.launcher",
+  "identifier": "com.beacon.launcher",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "MangoBook",
+        "title": "Beacon",
         "width": 1060,
         "height": 720,
         "minWidth": 780,
@@ -41,7 +41,7 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
-    "shortDescription": "Fast launcher for Edge bookmarks",
-    "longDescription": "MangoBook indexes your Microsoft Edge bookmarks and lets you find and open them instantly."
+    "shortDescription": "Launcher for bookmarks, browser tabs and VS Code",
+    "longDescription": "Beacon indexes your Microsoft Edge bookmarks and open browser tabs, lists recent VS Code workspaces and remote sessions, and opens any of them in one keystroke."
   }
 }

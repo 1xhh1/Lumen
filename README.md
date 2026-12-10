@@ -1,14 +1,15 @@
-# MangoBook · Edge 书签秒开器
+# Beacon · 书签 / 标签页 / VS Code 一处启动
 
-用 Rust（Tauri 2 核心）+ Vue 3 写的小工具：把 Microsoft Edge 里几百条书签拍平成一张可模糊搜索的列表，输入几个字、回车即在浏览器里打开。
+用 Rust（Tauri 2 核心）+ Vue 3 写的启动器：一个窗口里搜书签、翻浏览器所有打开的标签页、跳到最近的 VS Code 工作区与远程会话。
 
-书签多到在 Edge 自带的树形菜单里翻不动时，这个窗口就是入口。
+书签多到在树形菜单里翻不动、标签页开了几十个、VS Code 项目散落在各处时，这个窗口就是入口。
 
 ## 功能
 
 - **树形目录**：按 Edge 的真实文件夹层级展示，可逐级展开/折叠（默认只展开第一层，不会一次倒出全部），`Ctrl+E` 或按钮一键展开/折叠全部
 - **配色与外观**：两套配色（芒果 / 暖灰）× 三种外观（浅色 / 深色 / 跟随系统），与 MangoDisk 的 `data-color-theme` + `data-theme` 双轴模型一致，选择会持久化
-- **列出所有打开的标签页**：通过 UI Automation 枚举 Edge 每个窗口的每个标签页（含"当前"标记），活动标签页的地址从地址栏直读；后台标签页的地址用 Edge 历史库按标题回填。选中任意一个标签页即可收藏
+- **列出所有打开的标签页**：用 `EnumWindows` 枚举每个 Chromium 窗口（Edge / Chrome / Brave / Vivaldi…），一个进程开多个窗口也不会漏；含"当前"标记，活动标签页的地址从地址栏直读，后台标签页用历史库按标题回填
+- **VS Code 项目**：列出最近打开的工作区、文件夹与远程（SSH）会话，按最近使用排序，显示相对时间与"目录不存在"预警，回车即在 VS Code 新窗口打开
 - **重复链接**：把同一 URL 被收藏在多个文件夹里的条目单独列出来，一眼看出冗余
 - **导出书签**：一键导出 Netscape 格式 HTML 到「下载」目录，可导入 Edge/Chrome/Firefox
 - **只读解析** Edge 的 `Bookmarks` JSON，不修改、不接管浏览器数据
@@ -24,13 +25,22 @@
 
 「收藏到 Edge」会：
 
-1. 把现有 `Bookmarks` 复制到 `%APPDATA%\MangoBook\backups\Bookmarks-<毫秒时间戳>.json`
+1. 把现有 `Bookmarks` 复制到 `%APPDATA%\Beacon\backups\Bookmarks-<毫秒时间戳>.json`
 2. 以「临时文件 + 原子替换」的方式写回，不破坏原文件
 3. 写入后 0.9 秒回读文件确认条目仍在，并把结果回报到界面
 
 已用真实 Edge 在**一次性临时配置**里验证过：注入条目后 Edge 完整加载了全部 208 个节点（0 丢失），并把注入项保留下来。`checksum` 由 Edge 自己重算，无需我们伪造。
 
 仍有一个已知限制：**Edge 正在运行时**，它可能在下次保存书签时用内存中的树覆盖外部写入。程序会在写入后回读校验，若被覆盖会明确提示「请重启 Edge 后重试」，而不会假装成功。
+
+## VS Code 数据来自哪里
+
+`%APPDATA%\Code\User\workspaceStorage\<hash>\workspace.json` 每个工作区一份，
+`state.vscdb` 的修改时间就是"上次打开时间"；远程会话以 `vscode-remote://` URI 记录，
+打开时用 `Code.exe --new-window --folder-uri <uri>` 还原远程目标。
+
+同时识别 `Code - Insiders`。VS Code 自带的 `history.recentlyOpenedPathsList` 经常被裁剪
+（本机只有 1 条），所以改用 workspaceStorage 目录扫描。
 
 ## 标签页地址是怎么拿到的
 
@@ -76,7 +86,7 @@ Chromium 的 UI Automation 只暴露标签页**标题**，不暴露后台标签�
 | `→` | 展开当前文件夹 / 下移 |
 | `←` | 折叠当前文件夹 / 跳到所属文件夹 |
 | `Enter` | 打开选中的书签（文件夹则展开/折叠） |
-| `Ctrl+D` | 收藏 / 取消收藏（MangoBook 内） |
+| `Ctrl+D` | 收藏 / 取消收藏（Beacon 内） |
 | `Ctrl+E` | 全部展开 / 全部折叠 |
 | `Ctrl+R` | 重新扫描书签 |
 | `Shift+Enter` | 用默认浏览器打开（忽略上方开关） |
@@ -90,7 +100,7 @@ Chromium 的 UI Automation 只暴露标签页**标题**，不暴露后台标签�
 
 ```bash
 npm install
-npm run tauri build     # 产出 src-tauri/target/release/mangobook.exe 与 NSIS 安装包
+npm run tauri build     # 产出 src-tauri/target/release/beacon.exe 与 NSIS 安装包
 ```
 
 开发调试：
@@ -111,7 +121,7 @@ cd src-tauri && cargo test -- --include-ignored
 导出索引为 JSON（脚本化用，不开窗口）：
 
 ```bash
-./src-tauri/target/release/mangobook.exe --dump-bookmarks > index.json
+./src-tauri/target/release/beacon.exe --dump-bookmarks > index.json
 ```
 
 无头校验前端（真实 dist + 桩掉 IPC，用本机 Edge）：
@@ -141,6 +151,6 @@ scripts/make_icons.py    无依赖生成图标
 
 ## 说明
 
-- 书签数据的读取路径可用环境变量 `MANGOBOOK_EDGE_USER_DATA` 覆盖（便于测试或指向别的安装）。
+- 书签数据的读取路径可用环境变量 `BEACON_EDGE_USER_DATA` 覆盖（便于测试或指向别的安装）。
 - 打开方式 `Edge 原配置` 会以 `--profile-directory=<配置目录>` 启动 Edge；如果书签来自未启用的配置文件，Edge 会照常打开该配置。
 - 应用不联网，搜索与索引全部在本机完成。

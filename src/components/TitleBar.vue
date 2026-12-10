@@ -12,8 +12,8 @@ const close = () => withWindow((win) => void win.close());
 <template>
   <header class="titlebar" data-tauri-drag-region>
     <div class="titlebar__brand" data-tauri-drag-region>
-      <span class="brand-mark">M</span>
-      <span>MangoBook</span>
+      <span class="brand-mark">B</span>
+      <span>Beacon</span>
     </div>
     <div class="titlebar__spacer" data-tauri-drag-region />
     <span class="titlebar__subtitle" data-tauri-drag-region>{{ subtitle }}</span>

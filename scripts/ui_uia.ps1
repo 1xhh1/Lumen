@@ -4,7 +4,7 @@
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 
-$proc = Get-Process mangobook -ErrorAction SilentlyContinue | Select-Object -First 1
+$proc = Get-Process beacon -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $proc) {
   Write-Output "NO_PROCESS"
   exit 1
