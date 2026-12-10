@@ -33,6 +33,14 @@ export function scanBookmarks(): Promise<Snapshot> {
   return invoke<Snapshot>("scan_bookmarks");
 }
 
+/**
+ * Cheap fingerprint of the bookmark files. Polling this instead of hauling the
+ * whole snapshot over IPC keeps idle cycles from re-rendering the list.
+ */
+export function bookmarksRevision(): Promise<number> {
+  return invoke<number>("bookmarks_revision");
+}
+
 export function openBookmark(url: string, profile: string, mode: OpenMode): Promise<void> {
   return invoke<void>("open_bookmark", { url, profile, mode });
 }
@@ -82,8 +90,8 @@ export interface VscodeSnapshot {
   source: string;
 }
 
-export function vscodeRecent(): Promise<VscodeSnapshot> {
-  return invoke<VscodeSnapshot>("vscode_recent");
+export function vscodeRecent(force = false): Promise<VscodeSnapshot> {
+  return invoke<VscodeSnapshot>("vscode_recent", { force });
 }
 
 export function vscodeOpen(uri: string, kind: string): Promise<void> {

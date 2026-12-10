@@ -33,6 +33,10 @@ const selected = ref(0);
 const target = ref<string>("收藏夹栏");
 
 let retryTimer: number | undefined;
+let lastScan = 0;
+/** Reading tabs spawns PowerShell and copies the history DB; don't do it on
+ *  every window focus, only when the data can actually be stale. */
+const MIN_RESCAN_MS = 20_000;
 
 const tabs = computed<TabInfo[]>(() => info.value?.tabs ?? []);
 const currentTab = computed<TabInfo | undefined>(() => tabs.value[selected.value]);
@@ -62,8 +66,10 @@ function badgeOf(tab: TabInfo): string {
   return (tab.title.trim()[0] ?? "?").toUpperCase();
 }
 
-async function refresh() {
+async function refresh(force = false) {
   if (loading.value) return;
+  if (!force && Date.now() - lastScan < MIN_RESCAN_MS) return;
+  lastScan = Date.now();
   loading.value = true;
   window.clearTimeout(retryTimer);
   try {
@@ -114,7 +120,7 @@ async function copyLink() {
 }
 
 function onFocus() {
-  void refresh();
+  void refresh(false);
 }
 
 onMounted(() => {
@@ -140,7 +146,7 @@ onBeforeUnmount(() => {
         <template v-else>{{ loading ? "读取 Edge 标签页…" : failureHint }}</template>
       </span>
       <span class="now__spacer" />
-      <button class="btn" :disabled="loading" title="重新读取标签页" @click="refresh">
+      <button class="btn" :disabled="loading" title="重新读取标签页" @click="refresh(true)">
         <RefreshCw :size="13" :class="{ spin: loading }" />
       </button>
     </div>
