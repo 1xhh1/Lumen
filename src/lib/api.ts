@@ -82,6 +82,8 @@ export interface VscodeEntry {
   remoteHost: string;
   lastUsedMs: number;
   exists: boolean;
+  gitBranch: string;
+  gitDirty: number;
 }
 
 export interface VscodeSnapshot {
@@ -90,8 +92,14 @@ export interface VscodeSnapshot {
   source: string;
 }
 
+/** Fast scan: folder list + branch names (plain file reads). */
 export function vscodeRecent(force = false): Promise<VscodeSnapshot> {
-  return invoke<VscodeSnapshot>("vscode_recent", { force });
+  return invoke<VscodeSnapshot>("vscode_recent", { force, withGit: false });
+}
+
+/** Dirty counts need `git status` per repo (~5 s), so they load separately. */
+export function vscodeDirty(): Promise<VscodeSnapshot> {
+  return invoke<VscodeSnapshot>("vscode_dirty");
 }
 
 export function vscodeOpen(uri: string, kind: string): Promise<void> {

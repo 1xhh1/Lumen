@@ -1216,6 +1216,51 @@ kbd {
   background: color-mix(in oklab, var(--muted) 90%, transparent);
 }
 
+.vtag--branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 9.5px;
+  color: oklch(0.45 0.12 150);
+  background: color-mix(in oklab, oklch(0.62 0.14 150) 14%, transparent);
+}
+
+:root[data-theme="dark"] .vtag--branch {
+  color: oklch(0.82 0.1 150);
+}
+
+.vtag__dirty {
+  font-weight: 700;
+  color: oklch(0.55 0.16 55);
+}
+
+:root[data-theme="dark"] .vtag__dirty {
+  color: oklch(0.84 0.13 70);
+}
+
+.vact {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  opacity: 0;
+  transition: opacity 110ms ease, background 110ms ease, color 110ms ease;
+}
+
+.vrow:hover .vact,
+.vrow.is-selected .vact,
+.vact:focus-visible {
+  opacity: 1;
+}
+
+.vact:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
 .vtag--remote {
   color: oklch(0.45 0.14 265);
   background: color-mix(in oklab, oklch(0.62 0.16 265) 16%, transparent);

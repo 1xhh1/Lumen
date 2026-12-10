@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { TriangleAlert } from "@lucide/vue";
+import {
+  Copy,
+  FolderOpen,
+  GitBranch,
+  SquareTerminal,
+  TriangleAlert,
+} from "@lucide/vue";
 import VscodeLogo from "./VscodeLogo.vue";
 import type { VscodeEntry } from "../lib/api";
 import { relativeTime } from "../lib/time";
@@ -10,24 +16,24 @@ const props = defineProps<{
   selected: boolean;
 }>();
 
-const emit = defineEmits<{ open: [] }>();
+const emit = defineEmits<{ open: []; action: [kind: "terminal" | "explorer" | "copy"] }>();
 
 const isRemote = computed(() => props.entry.kind.startsWith("remote"));
 
-const accentHue = computed(() => {
-  const seed = props.entry.uri;
-  let hash = 0;
-  for (const char of seed) hash = (hash * 31 + char.charCodeAt(0)) % 360;
-  return hash;
-});
-
-const when = computed(() => relativeTime(props.entry.lastUsedMs));
-
-// Remote paths look like "host:/home/user/x"; show host separately.
 const shownPath = computed(() => {
   const path = props.entry.path;
   if (isRemote.value && path.includes(":")) return path.slice(path.indexOf(":") + 1);
   return path;
+});
+
+const when = computed(() => relativeTime(props.entry.lastUsedMs));
+// Entries from older snapshots (or a missing git) may lack these fields.
+const branch = computed(() => (props.entry.gitBranch ?? "").replace(/^refs\/heads\//, ""));
+const dirty = computed(() => props.entry.gitDirty ?? 0);
+
+const remoteLabel = computed(() => {
+  const kind = props.entry.kind.split(":")[1] ?? "remote";
+  return kind.replace("-remote", "");
 });
 </script>
 
@@ -35,7 +41,6 @@ const shownPath = computed(() => {
   <div
     class="vrow"
     :class="{ 'is-selected': selected, 'is-missing': !entry.exists }"
-    :style="{ '--accent-hue': accentHue }"
     @click="emit('open')"
   >
     <span class="vrow__tile" :class="{ 'is-remote': isRemote }">
@@ -45,8 +50,18 @@ const shownPath = computed(() => {
     <div class="vrow__main">
       <div class="vrow__title">
         <span class="vrow__name">{{ entry.name }}</span>
-        <span v-if="isRemote" class="vtag vtag--remote">{{ entry.remoteHost || "远程" }}</span>
+
+        <span v-if="isRemote" class="vtag vtag--remote" :title="`${remoteLabel} 远程会话`">
+          {{ entry.remoteHost || remoteLabel }}
+        </span>
         <span v-else-if="entry.kind === 'workspace'" class="vtag">工作区</span>
+
+        <span v-if="branch" class="vtag vtag--branch" :title="dirty ? `${dirty} 个文件未提交` : '工作区干净'">
+          <GitBranch :size="9" :stroke-width="2.2" />
+          {{ branch }}
+          <b v-if="dirty" class="vtag__dirty">●{{ dirty }}</b>
+        </span>
+
         <span v-if="!entry.exists" class="vtag vtag--missing">
           <TriangleAlert :size="9" :stroke-width="2.2" />
           目录不存在
@@ -56,8 +71,31 @@ const shownPath = computed(() => {
     </div>
 
     <div class="vrow__side">
+      <button
+        v-if="!isRemote && entry.exists"
+        class="vact"
+        title="在终端打开（已 cd 到项目目录）"
+        @click.stop="emit('action', 'terminal')"
+      >
+        <SquareTerminal :size="13" />
+      </button>
+      <button
+        v-if="!isRemote && entry.exists"
+        class="vact"
+        title="在资源管理器中打开"
+        @click.stop="emit('action', 'explorer')"
+      >
+        <FolderOpen :size="13" />
+      </button>
+      <button
+        v-if="!isRemote && entry.exists"
+        class="vact"
+        title="复制路径"
+        @click.stop="emit('action', 'copy')"
+      >
+        <Copy :size="13" />
+      </button>
       <span class="vrow__when">{{ when }}</span>
-      <span v-if="selected" class="open-hint">打开 ↵</span>
     </div>
   </div>
 </template>

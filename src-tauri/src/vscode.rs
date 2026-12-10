@@ -1,10 +1,10 @@
 use serde::Serialize;
 use std::cmp::Ordering;
+use std::process::Command;
 use std::sync::Mutex;
 use std::time::Instant;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::UNIX_EPOCH;
 
 #[cfg(windows)]
@@ -12,6 +12,8 @@ use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(windows)]
 
 /// VS Code keeps one folder per opened workspace under
 /// `<User>/workspaceStorage/<hash>/`, and the state database's mtime is a good
@@ -32,6 +34,10 @@ pub struct VscodeEntry {
     pub last_used_ms: i64,
     /// False when a local folder no longer exists.
     pub exists: bool,
+    /// Git branch when the folder is inside a work tree.
+    pub git_branch: String,
+    /// Number of changed/untracked files (0 when clean or not a repo).
+    pub git_dirty: u32,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -248,6 +254,11 @@ pub fn recent_cached(force: bool) -> VscodeSnapshot {
     snapshot
 }
 
+/// Branch name straight from `.git/HEAD`, no process spawn.
+///
+/// Reading one small file keeps the whole project list under ~50 ms, which
+/// matters because this runs on every visit to the VS Code section. Worktrees
+/// and submodules store a `gitdir:` pointer instead; those are followed once.
 pub fn recent() -> VscodeSnapshot {
     let roots = user_data_roots();
     if roots.is_empty() {
@@ -285,6 +296,13 @@ pub fn recent() -> VscodeSnapshot {
             } else {
                 Path::new(&display_path).exists()
             };
+            // Reading .git/HEAD is a plain file read, so the scan stays fast
+            // enough to run on every section visit. Dirty counts come on demand.
+            let git_branch = if exists && !kind.starts_with("remote") {
+                branch_from_head(&display_path)
+            } else {
+                String::new()
+            };
             entries.push(VscodeEntry {
                 name: display_name(kind.split(':').next().unwrap_or(&kind), &display_path),
                 uri,
@@ -293,6 +311,8 @@ pub fn recent() -> VscodeSnapshot {
                 remote_host: host,
                 last_used_ms: stamp,
                 exists,
+                git_branch,
+                git_dirty: 0,
             });
         }
     }
@@ -336,6 +356,120 @@ pub fn open(uri: &str, kind: &str) -> Result<(), String> {
     cmd.spawn().map(|_| ()).map_err(|err| format!("启动 VS Code 失败：{err}"))
 }
 
+fn branch_from_head(project: &str) -> String {
+    let mut dir = std::path::PathBuf::from(project);
+    loop {
+        let git = dir.join(".git");
+        if git.is_dir() {
+            let head = git.join("HEAD");
+            if let Ok(text) = fs::read_to_string(&head) {
+                let line = text.trim();
+                if let Some(name) = line.strip_prefix("ref: refs/heads/") {
+                    return name.trim().to_string();
+                }
+                // Detached HEAD: show a short hash.
+                return line[..line.len().min(7)].to_string();
+            }
+            return String::new();
+        }
+        // `.git` file (worktree/submodule): "gitdir: <path>"
+        if git.is_file() {
+            if let Ok(text) = fs::read_to_string(&git) {
+                if let Some(rest) = text.trim().strip_prefix("gitdir:") {
+                    let pointer = std::path::Path::new(rest.trim());
+                    let resolved = if pointer.is_absolute() {
+                        pointer.to_path_buf()
+                    } else {
+                        dir.join(pointer)
+                    };
+                    if let Ok(head_text) = fs::read_to_string(resolved.join("HEAD")) {
+                        let line = head_text.trim();
+                        if let Some(name) = line.strip_prefix("ref: refs/heads/") {
+                            return name.trim().to_string();
+                        }
+                        return line[..line.len().min(7)].to_string();
+                    }
+                }
+            }
+            return String::new();
+        }
+        if !dir.pop() {
+            return String::new();
+        }
+    }
+}
+
+/// Number of changed/untracked files. Spawns `git status`, so it is only used
+/// when the UI explicitly asks for dirty counts.
+pub fn dirty_count(project: &str) -> u32 {
+    if branch_from_head(project).is_empty() {
+        return 0;
+    }
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(project)
+        .args(["status", "--porcelain", "--untracked-files=normal"]);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    cmd.output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .count() as u32
+        })
+        .unwrap_or(0)
+}
+
+/// Branch + dirty count for one project (two-step: file read, then `git`).
+pub fn git_details(path: &str) -> (String, u32) {
+    let branch = branch_from_head(path);
+    if branch.is_empty() {
+        return (String::new(), 0);
+    }
+    (branch.clone(), dirty_count(path))
+}
+
+/// Fills in dirty counts for every project that is inside a git work tree.
+/// Each count spawns `git status`, so they run in parallel on the blocking
+/// pool and only when the UI asks for them.
+pub fn with_git(mut snapshot: VscodeSnapshot) -> VscodeSnapshot {
+    let paths: Vec<(usize, String)> = snapshot
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| !entry.git_branch.is_empty())
+        .map(|(index, entry)| (index, entry.path.clone()))
+        .collect();
+
+    let results: Vec<(usize, u32)> = std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for chunk in paths.chunks(8) {
+            let owned: Vec<(usize, String)> = chunk.to_vec();
+            handles.push(scope.spawn(move || {
+                owned
+                    .into_iter()
+                    .map(|(index, path)| (index, dirty_count(&path)))
+                    .collect::<Vec<_>>()
+            }));
+        }
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().unwrap_or_default())
+            .collect()
+    });
+
+    for (index, dirty) in results {
+        if let Some(entry) = snapshot.entries.get_mut(index) {
+            entry.git_dirty = dirty;
+        }
+    }
+    snapshot
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,6 +507,14 @@ mod tests {
     fn names_folders_by_last_segment() {
         assert_eq!(display_name("folder", "D:\\LH\\WorkSpace\\T81"), "T81");
         assert_eq!(display_name("folder", "D:\\LH\\WorkSpace\\T81\\"), "T81");
+    }
+
+    #[test]
+    fn git_state_reports_a_real_repo() {
+        // The crate itself is a git work tree: branch must be non-empty.
+        let root = env!("CARGO_MANIFEST_DIR");
+        let (branch, _dirty) = git_details(root);
+        assert!(!branch.is_empty(), "no branch for {root}");
     }
 
     #[test]

@@ -80,12 +80,25 @@ async fn export_bookmarks() -> Result<String, String> {
         .unwrap_or_else(|err| Err(format!("导出线程失败：{err}")))
 }
 
+/// Branch names come from `.git/HEAD` (file reads, ~100 ms for ~100 projects).
 #[tauri::command]
 async fn vscode_recent(force: Option<bool>) -> VscodeSnapshot {
     let force = force.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || vscode::recent_cached(force))
         .await
         .unwrap_or_default()
+}
+
+/// Dirty counts spawn `git status` per repo (~5 s total), so the UI fetches
+/// them after the list is already visible and patches them in.
+#[tauri::command]
+async fn vscode_dirty() -> VscodeSnapshot {
+    tauri::async_runtime::spawn_blocking(|| {
+        let snapshot = vscode::recent_cached(false);
+        vscode::with_git(snapshot)
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -135,6 +148,11 @@ pub fn dump_bookmarks() -> Snapshot {
 /// Exposed for the `--dump-vscode` CLI flag in `main.rs`.
 pub fn dump_vscode() -> VscodeSnapshot {
     vscode::recent()
+}
+
+/// Exposed for the `--dump-vscode-git` CLI flag in `main.rs`.
+pub fn with_git(snapshot: VscodeSnapshot) -> VscodeSnapshot {
+    vscode::with_git(snapshot)
 }
 
 /// Exposed for the `--open-vscode` CLI flag in `main.rs`.
@@ -349,6 +367,7 @@ pub fn run() {
             add_bookmark,
             export_bookmarks,
             vscode_recent,
+            vscode_dirty,
             vscode_open,
             hide_window,
             open_path,

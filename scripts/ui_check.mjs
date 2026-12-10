@@ -159,20 +159,33 @@ window.__TAURI_INTERNALS__ = {
       url: args?.url ?? "", verified: true, backup: "C:/tmp/backup.json",
     });
     if (cmd === "export_bookmarks") return Promise.resolve("C:/tmp/export.html");
-    if (cmd === "vscode_recent") return Promise.resolve({
+    if (cmd === "vscode_recent") {
+      const snap = {
       installed: true,
       source: "C:/Users/x/AppData/Roaming/Code",
       entries: [
-        { uri: "file:///d%3A/LH/WorkSpace/T81", name: "T81", path: "D:\LH\WorkSpace\T81",
-          kind: "folder", remoteHost: "", lastUsedMs: Date.now() - 3_600_000, exists: true },
+        { uri: "file:///d%3A/LH/WorkSpace/T81", name: "T81", path: "D:/LH/WorkSpace/T81",
+          kind: "folder", remoteHost: "", lastUsedMs: Date.now() - 3_600_000, exists: true,
+          gitBranch: "main", gitDirty: 0 },
         { uri: "vscode-remote://ssh-remote%2B10.0.0.5/home/x/ws", name: "ws",
           path: "10.0.0.5:/home/x/ws", kind: "remote:ssh-remote", remoteHost: "10.0.0.5",
           lastUsedMs: Date.now() - 86_400_000, exists: true },
-        { uri: "file:///d%3A/gone", name: "gone", path: "D:\gone",
+        { uri: "file:///d%3A/gone", name: "gone", path: "D:/gone",
           kind: "folder", remoteHost: "", lastUsedMs: 0, exists: false },
         { uri: "file:///d%3A/LH/ws/team.code-workspace", name: "team",
-          path: "D:\LH\ws\team.code-workspace", kind: "workspace", remoteHost: "",
+          path: "D:/LH/ws/team.code-workspace", kind: "workspace", remoteHost: "",
           lastUsedMs: Date.now() - 7_200_000, exists: true },
+      ],
+      };
+      window.__VSC_LOG__ = window.__VSC_LOG__ || [];
+      window.__VSC_LOG__.push({ n: snap.entries.length, args: JSON.stringify(args || {}), at: Math.round(performance.now()) });
+      return Promise.resolve(snap);
+    }
+    if (cmd === "vscode_dirty") return Promise.resolve({
+      installed: true,
+      source: "stub",
+      entries: [
+        { uri: "file:///d%3A/LH/WorkSpace/T81", gitDirty: 3 },
       ],
     });
     if (cmd === "vscode_open") return Promise.resolve(null);
@@ -210,11 +223,11 @@ const snapshot = await evaluate(`(() => {
   );
   return {
     title: document.title,
+    subtitle: document.querySelector('.titlebar__subtitle')?.textContent ?? '',
     rows: document.querySelectorAll('.row').length,
     folders: document.querySelectorAll('.frow').length,
     openFolders: document.querySelectorAll('.frow.is-open').length,
     selected: document.querySelectorAll('.is-selected').length,
-    subtitle: document.querySelector('.titlebar__subtitle')?.textContent ?? '',
     nav: [...document.querySelectorAll('.nav-item')].map(n => n.textContent.replace(/\\s+/g, ' ').trim()),
     navIconCount: iconSizes.length,
     navIconMin: iconSizes.length ? Math.min(...iconSizes) : 0,
@@ -303,14 +316,28 @@ const dupView = await evaluate(`(async () => {
 
 // VS Code view: recent workspaces, remote badge, missing badge, open call.
 const vscodeView = await evaluate(`(async () => {
+  // Earlier blocks leave a query behind; clear it so the list is unfiltered.
+  const input = document.querySelector('.search input');
+  input.value = '';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise(r => setTimeout(r, 200));
   const item = [...document.querySelectorAll('.nav-item')].find(n => n.textContent.includes('全部项目'));
   if (!item) return { ok: false, reason: 'no-nav-item' };
   item.click();
-  await new Promise(r => setTimeout(r, 350));
+  // Wait for the async vscode scan to land instead of a fixed sleep.
+  for (let i = 0; i < 40; i++) {
+    if (document.querySelectorAll('.vrow').length >= 4) break;
+    await new Promise(r => setTimeout(r, 150));
+  }
+  await new Promise(r => setTimeout(r, 200));
   const rows = [...document.querySelectorAll('.vrow')];
+  const metaAtRead = document.querySelector('.workspace__meta')?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 30) ?? '';
   const result = {
     ok: true,
     rows: rows.length,
+    subtitle: document.querySelector('.titlebar__subtitle')?.textContent ?? '',
+    activeNavText: document.querySelector('.nav-item.active')?.textContent?.replace(/\s+/g,' ').trim() ?? '',
+    allNavLabels: [...document.querySelectorAll('.nav-item')].map(n => n.textContent.replace(/\s+/g,' ').trim()),
     names: rows.map(r => r.querySelector('.vrow__name')?.textContent?.trim() ?? ''),
     remoteTags: document.querySelectorAll('.vtag--remote').length,
     missingTags: document.querySelectorAll('.vtag--missing').length,
@@ -330,6 +357,18 @@ const vscodeView = await evaluate(`(async () => {
     item?.click();
     await new Promise(r => setTimeout(r, ms));
   };
+  for (let i = 0; i < 30; i++) {
+    const txt = document.querySelector('.vtag--branch')?.textContent ?? '';
+    if (txt.includes('●3')) break;
+    await new Promise(r => setTimeout(r, 150));
+  }
+  result.branchTags = [...document.querySelectorAll('.vtag--branch')].map(t => t.textContent.replace(/\s+/g, ' ').trim());
+  const termBtn = document.querySelector('.vact[title*="终端"]');
+  termBtn?.click();
+  await new Promise(r => setTimeout(r, 250));
+  const pathCalls = (window.__CALLS__ || []).filter(c => c.cmd === 'open_path');
+  result.terminalCall = pathCalls.at(-1)?.args ?? null;
+
   await clickNav('远程会话');
   result.remoteRows = document.querySelectorAll('.vrow').length;
   await clickNav('工作区文件');
@@ -520,6 +559,9 @@ if (nowPanel.addCall?.url !== "https://example.org/second")
 if (!vscodeView.ok) problems.push(`vscode view: ${vscodeView.reason}`);
 else {
   if (vscodeView.rows !== 4) problems.push(`vscode rows=${vscodeView.rows}`);
+  if (!vscodeView.branchTags.some((t) => t.includes("main"))) problems.push(`branch tags=${JSON.stringify(vscodeView.branchTags)}`);
+  if (!vscodeView.branchTags.some((t) => t.includes("●3"))) problems.push(`dirty marker missing in ${JSON.stringify(vscodeView.branchTags)}`);
+  if (vscodeView.terminalCall?.mode !== "terminal") problems.push(`terminal action=${JSON.stringify(vscodeView.terminalCall)}`);
   if (vscodeView.remoteRows !== 1) problems.push(`remote sub-view rows=${vscodeView.remoteRows}`);
   if (vscodeView.workspaceRows !== 1) problems.push(`workspace sub-view rows=${vscodeView.workspaceRows}`);
   if (vscodeView.remoteTags !== 1) problems.push(`remote tags=${vscodeView.remoteTags}`);

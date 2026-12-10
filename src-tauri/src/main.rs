@@ -15,6 +15,19 @@ fn main() {
         return;
     }
 
+    // `--dump-vscode-git` also runs git per repo (slow), for CLI inspection.
+    if std::env::args().any(|arg| arg == "--dump-vscode-git") {
+        let snapshot = lumen_lib::dump_vscode();
+        match serde_json::to_string(&lumen_lib::with_git(snapshot)) {
+            Ok(json) => println!("{json}"),
+            Err(err) => {
+                eprintln!("failed to serialise vscode entries: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
     // Headless helper: `lumen.exe --dump-vscode` prints the VS Code index.
     if std::env::args().any(|arg| arg == "--dump-vscode") {
         match serde_json::to_string(&lumen_lib::dump_vscode()) {
