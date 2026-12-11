@@ -158,6 +158,13 @@ window.__TAURI_INTERNALS__ = {
       ok: true, message: '已收藏到「收藏夹栏」', folder: "收藏夹栏",
       url: args?.url ?? "", verified: true, backup: "C:/tmp/backup.json",
     });
+    if (cmd === "create_bookmark") return Promise.resolve({
+      ok: true, message: '已添加到「收藏夹栏」', verified: true, backup: "C:/tmp/backup.json",
+    });
+    if (cmd === "create_folder" || cmd === "update_bookmark" || cmd === "delete_bookmark" ||
+        cmd === "move_bookmark" || cmd === "rename_folder" || cmd === "delete_folder") {
+      return Promise.resolve({ ok: true, message: "ok", verified: true, backup: "" });
+    }
     if (cmd === "export_bookmarks") return Promise.resolve("C:/tmp/export.html");
     if (cmd === "vscode_recent") {
       const snap = {
@@ -244,6 +251,94 @@ const snapshot = await evaluate(`(() => {
 })()`);
 
 // Expanding the first closed folder must reveal its children.
+// Bookmark editor: new / edit / move / delete wiring must reach the backend.
+const alive = await Promise.race([
+  evaluate('document.querySelectorAll(".nav-item").length'),
+  new Promise((r) => setTimeout(() => r("timeout"), 4000)),
+]);
+const crud = await Promise.race([
+  evaluate(`(async () => { try {
+  const wait = (ms) => new Promise(r => setTimeout(r, ms));
+  const back = [...document.querySelectorAll('.nav-item')].find(n => n.textContent.includes('全部书签'));
+  back?.click();
+  await wait(200);
+  const input = document.querySelector('.search input');
+  input.value = '';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await wait(200);
+
+  const calls = (cmd) => (window.__CALLS__ || []).filter(c => c.cmd === cmd);
+  const result = {};
+
+  // New bookmark via header button.
+  const newBtn = [...document.querySelectorAll('.linkbtn')].find(b => b.textContent.includes('新建书签'));
+  newBtn?.click();
+  await wait(150);
+  result.dialogOpened = !!document.querySelector('.modal__card');
+  const fields = [...document.querySelectorAll('.modal__card input.field__input')];
+  if (fields[0]) { fields[0].value = 'UI 新建书签'; fields[0].dispatchEvent(new Event('input', { bubbles: true })); }
+  if (fields[1]) { fields[1].value = 'https://ui.example/new'; fields[1].dispatchEvent(new Event('input', { bubbles: true })); }
+  await wait(100);
+  const addBtn = [...document.querySelectorAll('.modal__actions .btn')].find(b => b.textContent.trim() === '添加');
+  addBtn?.click();
+  await wait(300);
+  result.create = calls('create_bookmark')[0]?.args ?? null;
+
+  // Edit the first bookmark row.
+  const row = document.querySelector('.row');
+  const editBtn = row?.querySelector('.iconbtn[title="编辑标题或网址"]');
+  editBtn?.click();
+  await wait(150);
+  result.editDialog = !!document.querySelector('.modal__card');
+  const editFields = [...document.querySelectorAll('.modal__card input.field__input')];
+  if (editFields[1]) { editFields[1].value = 'https://ui.example/edited'; editFields[1].dispatchEvent(new Event('input', { bubbles: true })); }
+  await wait(80);
+  const saveBtn = [...document.querySelectorAll('.modal__actions .btn')].find(b => b.textContent.trim() === '保存');
+  saveBtn?.click();
+  await wait(300);
+  result.update = calls('update_bookmark')[0]?.args ?? null;
+
+  // Delete a bookmark.
+  const delBtn = document.querySelector('.row .iconbtn[title="删除书签"]');
+  delBtn?.click();
+  await wait(150);
+  result.deleteDialog = !!document.querySelector('.modal__card');
+  const confirmBtn = [...document.querySelectorAll('.modal__actions .btn')].find(b => b.textContent.trim() === '删除');
+  confirmBtn?.click();
+  await wait(300);
+  result.remove = calls('delete_bookmark')[0]?.args ?? null;
+
+  // Folder dialog: create a sub-folder from the folder row action.
+  const folderRow = document.querySelector('.frow');
+  const folderAction = folderRow?.querySelector('.iconbtn[title="在此新建子文件夹"]');
+  folderAction?.click();
+  await wait(150);
+  result.folderDialog = !!document.querySelector('.modal__card');
+  const folderField = document.querySelector('.modal__card input.field__input');
+  if (folderField) { folderField.value = 'UI 子文件夹'; folderField.dispatchEvent(new Event('input', { bubbles: true })); }
+  await wait(80);
+  const createFolderBtn = [...document.querySelectorAll('.modal__actions .btn')].find(b => b.textContent.trim() === '创建');
+  createFolderBtn?.click();
+  await wait(300);
+  result.createFolder = calls('create_folder')[0]?.args ?? null;
+
+  return result;
+} catch (e) { return { error: String(e && e.stack || e) }; } })()`, true),
+  new Promise((r) => setTimeout(() => r({ error: "crud block timed out" }), 15000)),
+]);
+
+if (crud?.error) problems.push(`crud block threw: ${crud.error}`);
+if (alive === "timeout") problems.push("page session dead before crud block");
+if (!crud.dialogOpened) problems.push("new-bookmark dialog did not open");
+if (crud.create?.url !== "https://ui.example/new") problems.push(`create url=${crud.create?.url}`);
+if (crud.create?.title !== "UI 新建书签") problems.push(`create title=${crud.create?.title}`);
+if (!crud.editDialog) problems.push("edit-bookmark dialog did not open");
+if (crud.update?.url !== "https://ui.example/edited") problems.push(`update url=${crud.update?.url}`);
+if (!crud.deleteDialog) problems.push("delete-bookmark dialog did not open");
+if (!crud.remove?.id) problems.push("delete did not send a bookmark id");
+if (!crud.folderDialog) problems.push("new-subfolder dialog did not open");
+if (crud.createFolder?.name !== "UI 子文件夹") problems.push(`create_folder name=${crud.createFolder?.name}`);
+
 const treeToggle = await evaluate(`(async () => {
   const rowsBefore = document.querySelectorAll('.row').length + document.querySelectorAll('.frow').length;
   const target = [...document.querySelectorAll('.frow')].find((el) => !el.classList.contains('is-open'));
@@ -269,34 +364,44 @@ const expandKey = await evaluate(`(async () => {
   return { before, expanded, collapsed: count() };
 })()`, true);
 
-// All open tabs must be listed, and the picked one must be the one bookmarked.
+// All open tabs must be listed in their own sidebar section, and the picked
+// one must be the one saved as a bookmark.
 const nowPanel = await evaluate(`(async () => {
-  await new Promise(r => setTimeout(r, 400));
-  const rows = [...document.querySelectorAll('.tabrow')];
-  const count = document.querySelector('.now__count')?.textContent?.trim() ?? '';
+  const nav = [...document.querySelectorAll('.nav-item')].find(n => n.textContent.includes('打开的页面'));
+  if (!nav) return { missingNav: true, rows: 0, titles: [], activeBadges: 0, count: '', disabledWithoutUrl: false, addCall: null, folderOptions: 0 };
+  nav.click();
+  for (let i = 0; i < 20; i++) {
+    if (document.querySelectorAll('.tabcard').length) break;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  await new Promise(r => setTimeout(r, 200));
+  const rows = [...document.querySelectorAll('.tabcard')];
+  const count = document.querySelector('.tabs__count')?.textContent?.trim() ?? '';
   // Pick the second tab, then bookmark it.
   rows[1]?.click();
   await new Promise(r => setTimeout(r, 150));
   const save = [...document.querySelectorAll('.btn')].find(b => b.textContent.includes('收藏到 Edge'));
-  const disabledForNoUrl = (() => {
-    rows[2]?.click();
-    return new Promise(r => setTimeout(() => r(save?.disabled ?? false), 120));
-  })();
-  const disabled = await disabledForNoUrl;
+  rows[2]?.click();
+  const disabled = await new Promise(r => setTimeout(() => r(save?.disabled ?? false), 120));
   rows[1]?.click();
   await new Promise(r => setTimeout(r, 120));
   save?.click();
   await new Promise(r => setTimeout(r, 250));
-  const calls = (window.__CALLS__ || []).filter(c => c.cmd === 'add_bookmark');
-  return {
+  const calls = (window.__CALLS__ || []).filter(c => c.cmd === 'create_bookmark' && c.args && String(c.args.url).includes('example.'));
+  const result = {
     count,
     rows: rows.length,
-    titles: rows.map(r => r.querySelector('.tabrow__title')?.textContent?.trim() ?? ''),
-    activeBadges: rows.filter(r => r.querySelector('.tabrow__active')).length,
+    titles: rows.map(r => r.querySelector('.tabcard__title')?.textContent?.trim() ?? ''),
+    activeBadges: rows.filter(r => r.querySelector('.tabcard__active')).length,
     disabledWithoutUrl: disabled,
     addCall: calls[0]?.args ?? null,
     folderOptions: document.querySelectorAll('.now__folder option').length,
   };
+  // Leave the section so later checks start from the bookmark tree.
+  const back = [...document.querySelectorAll('.nav-item')].find(n => n.textContent.includes('全部书签'));
+  back?.click();
+  await new Promise(r => setTimeout(r, 200));
+  return result;
 })()`, true);
 
 // Duplicate view: sidebar entry must list only duplicated links with a ×N badge.
@@ -345,7 +450,7 @@ const vscodeView = await evaluate(`(async () => {
     paths: rows.map(r => r.querySelector('.vrow__path')?.textContent?.trim() ?? ''),
     times: rows.map(r => r.querySelector('.vrow__when')?.textContent?.trim() ?? ''),
     segmentedHidden: !document.querySelector('.segmented'),
-    tabsPanelHidden: !document.querySelector('.now'),
+    tabsPanelHidden: !document.querySelector('.tabs'),
   };
   rows[0]?.click();
   await new Promise(r => setTimeout(r, 250));
@@ -547,6 +652,7 @@ else {
   if (!dupView.label.includes("重复")) problems.push(`dup label=${dupView.label}`);
 }
 
+if (nowPanel.missingNav) problems.push("tabs section not found in sidebar");
 if (nowPanel.rows !== 3) problems.push(`tab rows=${nowPanel.rows}`);
 if (!nowPanel.count.includes("3 个")) problems.push(`tab count label="${nowPanel.count}"`);
 if (nowPanel.activeBadges !== 1) problems.push(`active badges=${nowPanel.activeBadges}`);
@@ -594,9 +700,11 @@ if (!expandKey.expanded || expandKey.expanded <= expandKey.before)
 if (!expandKey.collapsed || expandKey.collapsed >= expandKey.expanded)
   problems.push(`Ctrl+E did not collapse (${expandKey.expanded} -> ${expandKey.collapsed})`);
 
+
+
 console.log(
   JSON.stringify(
-    { snapshot, treeToggle, expandKey, nowPanel, themeSwitch, dupView, vscodeView, smartInput, search, openCall, shiftEnter, problems },
+    { snapshot, treeToggle, expandKey, nowPanel, themeSwitch, dupView, vscodeView, smartInput, search, openCall, shiftEnter, crud, problems },
     null,
     2,
   ),

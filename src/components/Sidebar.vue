@@ -9,6 +9,7 @@ import {
   Layers,
   LayoutGrid,
   PanelsTopLeft,
+  PanelTop,
   Smartphone,
   Star,
 } from "@lucide/vue";
@@ -39,6 +40,7 @@ const ICONS = {
   starred: Star,
   recent: History,
   duplicates: Layers,
+  tabs: PanelTop,
   vscode: CodeXml,
   vscodeRemote: Globe,
   vscodeWorkspace: Layers,
@@ -54,6 +56,7 @@ const bookmarkKeys: NavKey[] = [
   "starred",
   "recent",
   "duplicates",
+  "tabs",
 ];
 const vscodeKeys: NavKey[] = ["vscode", "vscodeRemote", "vscodeWorkspace"];
 
@@ -86,7 +89,7 @@ const vscode = computed(() => pick(vscodeKeys));
               <component :is="ICONS[item.key]" :size="19" :stroke-width="1.8" />
             </span>
             <span class="nav-label">{{ item.label }}</span>
-            <span class="nav-count">{{ item.count }}</span>
+            <span v-if="item.count > 0" class="nav-count">{{ item.count }}</span>
           </button>
         </div>
       </div>

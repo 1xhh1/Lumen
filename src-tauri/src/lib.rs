@@ -1,11 +1,13 @@
 mod actions;
 mod bookmarks;
+mod crud;
 mod open;
 mod page;
 mod vscode;
 
 use actions::SshHost;
 use bookmarks::Snapshot;
+use crud::MutateResult;
 use page::{AddResult, EdgeTabs};
 use std::path::PathBuf;
 use tauri::{Emitter, Manager};
@@ -78,6 +80,91 @@ async fn export_bookmarks() -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(bookmarks::export_html)
         .await
         .unwrap_or_else(|err| Err(format!("导出线程失败：{err}")))
+}
+
+// ---- bookmark editing: every write backs up and verifies, so keep it off the
+// UI thread just like `add_bookmark`.
+
+#[tauri::command]
+async fn create_folder(profile: String, folder_path: Vec<String>, name: String) -> MutateResult {
+    tauri::async_runtime::spawn_blocking(move || crud::create_folder(&profile, &folder_path, &name))
+        .await
+        .unwrap_or_else(|err| MutateResult {
+            message: format!("写入线程失败：{err}"),
+            ..Default::default()
+        })
+}
+
+#[tauri::command]
+async fn create_bookmark(
+    profile: String,
+    folder_path: Vec<String>,
+    url: String,
+    title: String,
+) -> MutateResult {
+    tauri::async_runtime::spawn_blocking(move || crud::add_bookmark(&profile, &folder_path, &url, &title))
+        .await
+        .unwrap_or_else(|err| MutateResult {
+            message: format!("写入线程失败：{err}"),
+            ..Default::default()
+        })
+}
+
+#[tauri::command]
+async fn update_bookmark(
+    profile: String,
+    id: String,
+    title: Option<String>,
+    url: Option<String>,
+) -> MutateResult {
+    tauri::async_runtime::spawn_blocking(move || {
+        crud::update_bookmark(&profile, &id, title.as_deref(), url.as_deref())
+    })
+    .await
+    .unwrap_or_else(|err| MutateResult {
+        message: format!("写入线程失败：{err}"),
+        ..Default::default()
+    })
+}
+
+#[tauri::command]
+async fn delete_bookmark(profile: String, id: String) -> MutateResult {
+    tauri::async_runtime::spawn_blocking(move || crud::delete_bookmark(&profile, &id))
+        .await
+        .unwrap_or_else(|err| MutateResult {
+            message: format!("写入线程失败：{err}"),
+            ..Default::default()
+        })
+}
+
+#[tauri::command]
+async fn move_bookmark(profile: String, id: String, folder_path: Vec<String>) -> MutateResult {
+    tauri::async_runtime::spawn_blocking(move || crud::move_bookmark(&profile, &id, &folder_path))
+        .await
+        .unwrap_or_else(|err| MutateResult {
+            message: format!("写入线程失败：{err}"),
+            ..Default::default()
+        })
+}
+
+#[tauri::command]
+async fn rename_folder(profile: String, folder_path: Vec<String>, name: String) -> MutateResult {
+    tauri::async_runtime::spawn_blocking(move || crud::rename_folder(&profile, &folder_path, &name))
+        .await
+        .unwrap_or_else(|err| MutateResult {
+            message: format!("写入线程失败：{err}"),
+            ..Default::default()
+        })
+}
+
+#[tauri::command]
+async fn delete_folder(profile: String, folder_path: Vec<String>) -> MutateResult {
+    tauri::async_runtime::spawn_blocking(move || crud::delete_folder(&profile, &folder_path))
+        .await
+        .unwrap_or_else(|err| MutateResult {
+            message: format!("写入线程失败：{err}"),
+            ..Default::default()
+        })
 }
 
 /// Branch names come from `.git/HEAD` (file reads, ~100 ms for ~100 projects).
@@ -366,6 +453,13 @@ pub fn run() {
             edge_tabs,
             add_bookmark,
             export_bookmarks,
+            create_folder,
+            create_bookmark,
+            update_bookmark,
+            delete_bookmark,
+            move_bookmark,
+            rename_folder,
+            delete_folder,
             vscode_recent,
             vscode_dirty,
             vscode_open,

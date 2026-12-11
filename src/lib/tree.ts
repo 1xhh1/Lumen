@@ -9,6 +9,8 @@ export interface FolderNode {
   bookmarks: Bookmark[];
   /** Number of bookmarks in this folder and all descendants. */
   total: number;
+  /** Full path including the root label ("收藏夹栏 / 开发"). */
+  parts: string[];
 }
 
 export type TreeRow =
@@ -37,7 +39,7 @@ export function buildTree(
       const key = SEP;
       let loose = index.get(key);
       if (!loose) {
-        loose = { key, name: "根目录", depth: 0, folders: [], bookmarks: [], total: 0 };
+        loose = { key, name: "根目录", depth: 0, folders: [], bookmarks: [], total: 0, parts: [] };
         index.set(key, loose);
         roots.push(loose);
       }
@@ -58,10 +60,12 @@ export function buildTree(
           folders: [],
           bookmarks: [],
           total: 0,
+          parts: parts.slice(0, i + 1),
         };
         index.set(key, node);
         level.push(node);
       }
+      if (!node.parts.length) node.parts = [bookmark.rootLabel, ...parts.slice(0, i + 1)];
       parent = node;
       level = node.folders;
     }

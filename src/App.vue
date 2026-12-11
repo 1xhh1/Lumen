@@ -5,21 +5,29 @@ import TitleBar from "./components/TitleBar.vue";
 import Sidebar from "./components/Sidebar.vue";
 import BookmarkRow from "./components/BookmarkRow.vue";
 import FolderRow from "./components/FolderRow.vue";
-import CurrentPage from "./components/OpenTabs.vue";
+import OpenTabs from "./components/OpenTabs.vue";
 import VscodeRow from "./components/VscodeRow.vue";
 import ActionCard from "./components/ActionCard.vue";
 import {
   bookmarksRevision,
+  createBookmark,
+  createFolder,
+  deleteBookmark,
+  deleteFolder,
   exportBookmarks,
+  moveBookmark,
   openBookmark,
   openBookmarksFolder,
   openPath,
+  renameFolder,
   scanBookmarks,
   sshHosts,
+  updateBookmark,
   vscodeDirty,
   vscodeOpen,
   vscodeRecent,
   type FolderOption,
+  type MutateResult,
   type VscodeEntry,
 } from "./lib/api";
 import { detect as detectInput, type Detected } from "./lib/detect";
@@ -37,7 +45,16 @@ import type { Bookmark, NavKey, OpenMode, Snapshot } from "./lib/types";
 import type { SshHost } from "./lib/api";
 
 type Row =
-  | { kind: "folder"; key: string; name: string; total: number; depth: number; expanded: boolean }
+  | {
+      kind: "folder";
+      key: string;
+      name: string;
+      total: number;
+      depth: number;
+      expanded: boolean;
+      /** Full folder path including the root label, used for folder/dialog writes. */
+      parts: string[];
+    }
   | {
       kind: "bookmark";
       bookmark: Bookmark;
@@ -130,6 +147,16 @@ const warnings = computed<string[]>(() => snapshot.value?.warnings ?? []);
 const profileCount = computed(() => snapshot.value?.profiles.length ?? 0);
 const searching = computed(() => query.value.trim().length > 0);
 const isVscodeView = computed(() => nav.value.startsWith("vscode"));
+const isTabsView = computed(() => nav.value === "tabs");
+const isTreeView = computed(
+  () =>
+    !isVscodeView.value &&
+    !isTabsView.value &&
+    !searching.value &&
+    nav.value !== "recent" &&
+    nav.value !== "starred" &&
+    nav.value !== "duplicates",
+);
 
 const compareBookmarks = (a: Bookmark, b: Bookmark) => {
   const starA = favorites.value.has(a.url) ? 0 : 1;
@@ -174,9 +201,26 @@ const treeRoots = computed<FolderNode[]>(() =>
 /** Every folder in the library, independent of the current filter. */
 const allTree = computed<FolderNode[]>(() => buildTree(bookmarks.value, false, compareBookmarks));
 
+// ------------------------------------------------------------ editor dialog
+type DialogMode = "add" | "edit" | "delete" | "folder" | "move";
+
+type FolderRowRef = Extract<Row, { kind: "folder" }>;
+
+const dialog = ref<DialogMode | null>(null);
+const dialogBusy = ref(false);
+const formTitle = ref("");
+const formUrl = ref("");
+const formFolder = ref("");
+const formNewFolder = ref("");
+const formError = ref<string | null>(null);
+const editingBookmark = ref<Bookmark | null>(null);
+const editingFolder = ref<FolderRowRef | null>(null);
+const folderIntent = ref<"create" | "rename" | "delete">("create");
+let addPendingInTree = false;
+
 function flattenFolders(nodes: FolderNode[], out: FolderOption[] = []): FolderOption[] {
   for (const node of nodes) {
-    out.push({ label: node.key, parts: node.key.split(" / ") });
+    out.push({ label: node.key, parts: node.parts.length ? node.parts : node.key.split(" / ") });
     flattenFolders(node.folders, out);
   }
   return out;
@@ -184,9 +228,34 @@ function flattenFolders(nodes: FolderNode[], out: FolderOption[] = []): FolderOp
 
 const folderOptions = computed(() => flattenFolders(allTree.value));
 const defaultProfile = computed(() => snapshot.value?.profiles[0]?.dir ?? "Default");
+const profileDir = computed(() => defaultProfile.value);
+
+function preferredFolder(): string {
+  return (
+    folderOptions.value.find((folder) => folder.label === "收藏夹栏")?.label ??
+    folderOptions.value[0]?.label ??
+    "收藏夹栏"
+  );
+}
+
+function partsOf(label: string): string[] {
+  return folderOptions.value.find((folder) => folder.label === label)?.parts ?? ["收藏夹栏"];
+}
+
+function rootLabel(key: string): string {
+  const map: Record<string, string> = {
+    bookmark_bar: "收藏夹栏",
+    other: "其他收藏夹",
+    synced: "移动设备书签",
+    workspaces_v2: "工作区",
+  };
+  return map[key] ?? "收藏夹栏";
+}
 
 const contentRows = computed<Row[]>(() => {
   const text = query.value.trim();
+
+  if (isTabsView.value) return [];
 
   if (isVscodeView.value) {
     const term = text.toLowerCase();
@@ -236,6 +305,7 @@ const contentRows = computed<Row[]>(() => {
           total: row.node.total,
           depth: row.depth,
           expanded: row.expanded,
+          parts: row.node.parts,
         }
       : {
           kind: "bookmark" as const,
@@ -331,6 +401,12 @@ async function runDetectedAction(index: number) {
   }
 }
 
+const tabCount = ref(0);
+
+function onTabCount(count: number) {
+  tabCount.value = count;
+}
+
 const counts = computed(() => {
   const byRoot: Record<string, number> = {};
   for (const bookmark of bookmarks.value) {
@@ -346,6 +422,7 @@ const counts = computed(() => {
     starred: bookmarks.value.filter((bookmark) => favorites.value.has(bookmark.url)).length,
     recent: recent.value.filter((entry) => recentValid.has(entry.url)).length,
     duplicates: bookmarks.value.filter((bookmark) => bookmark.duplicates > 0).length,
+    tabs: tabCount.value,
     vscode: vscodeEntries.value.length,
     vscodeRemote: vscodeEntries.value.filter((entry) => entry.kind.startsWith("remote")).length,
     vscodeWorkspace: vscodeEntries.value.filter((entry) => entry.kind === "workspace").length,
@@ -369,6 +446,7 @@ const navItems = computed(() => {
   items.push({ key: "starred", label: "我的收藏", count: counts.value.starred });
   items.push({ key: "recent", label: "最近打开", count: counts.value.recent });
   items.push({ key: "duplicates", label: "重复链接", count: counts.value.duplicates });
+  items.push({ key: "tabs", label: "打开的页面", count: counts.value.tabs });
   items.push({ key: "vscode", label: "全部项目", count: counts.value.vscode });
   items.push({ key: "vscodeRemote", label: "远程会话", count: counts.value.vscodeRemote });
   items.push({ key: "vscodeWorkspace", label: "工作区文件", count: counts.value.vscodeWorkspace });
@@ -382,6 +460,7 @@ const subtitle = computed(() => {
       nav.value === "vscodeRemote" ? "个远程会话" : nav.value === "vscodeWorkspace" ? "个工作区文件" : "个 VS Code 项目";
     return `${rows.value.length} ${unit}`;
   }
+  if (isTabsView.value) return "Edge 打开的页面";
   return `${bookmarks.value.length} 条书签 · ${folderCount.value} 个文件夹`;
 });
 
@@ -481,6 +560,10 @@ function move(delta: number) {
   selected.value = Math.min(Math.max(selected.value + delta, 0), rows.value.length - 1);
 }
 
+function selectRow(index: number) {
+  selected.value = index;
+}
+
 /** Right arrow opens a collapsed folder, or walks into the tree. */
 function expandOrDown() {
   const row = current.value;
@@ -529,6 +612,8 @@ function selectNav(key: NavKey) {
   selected.value = 0;
   if (key.startsWith("vscode")) {
     if (!vscodeLoaded.value) void loadVscode();
+  } else if (key === "tabs") {
+    // Reads Edge directly; nothing to expand here.
   } else {
     resetExpansion();
   }
@@ -571,6 +656,224 @@ function pushRecent(url: string) {
     ...recent.value.filter((entry) => entry.url !== url),
   ].slice(0, 80);
   localStorage.setItem(RECENT_KEY, JSON.stringify(recent.value));
+}
+
+// ------------------------------------------------------------ editor actions
+
+function resetForm() {
+  formTitle.value = "";
+  formUrl.value = "";
+  formFolder.value = "";
+  formNewFolder.value = "";
+  formError.value = null;
+}
+
+function closeDialog() {
+  dialog.value = null;
+  dialogBusy.value = false;
+  editingBookmark.value = null;
+  editingFolder.value = null;
+  addPendingInTree = false;
+  resetForm();
+}
+
+/** New bookmark; starts in the folder the current view is about. */
+function openAdd() {
+  resetForm();
+  const row = current.value;
+  if (!searching.value && row?.kind === "folder") {
+    formFolder.value = row.key;
+    addPendingInTree = true;
+  } else if (row?.kind === "bookmark") {
+    formFolder.value = row.bookmark.path || row.bookmark.rootLabel;
+  } else if (nav.value !== "all" && !nav.value.startsWith("vscode") && !isTabsView.value) {
+    formFolder.value = rootLabel(nav.value);
+  } else {
+    formFolder.value = preferredFolder();
+  }
+  dialog.value = "add";
+}
+
+function openEdit(bookmark: Bookmark) {
+  resetForm();
+  editingBookmark.value = bookmark;
+  formTitle.value = bookmark.title;
+  formUrl.value = bookmark.url;
+  dialog.value = "edit";
+}
+
+function openMove(bookmark: Bookmark) {
+  resetForm();
+  editingBookmark.value = bookmark;
+  formFolder.value = bookmark.path || bookmark.rootLabel;
+  dialog.value = "move";
+}
+
+function openDelete(bookmark: Bookmark) {
+  resetForm();
+  editingBookmark.value = bookmark;
+  dialog.value = "delete";
+}
+
+function openFolderDialog(row: FolderRowRef, intent: "create" | "rename" | "delete") {
+  resetForm();
+  editingFolder.value = row;
+  folderIntent.value = intent;
+  dialog.value = "folder";
+}
+
+function applyMutation(result: MutateResult) {
+  if (!result.ok) {
+    formError.value = result.message;
+    return false;
+  }
+  showToast(result.message);
+  closeDialog();
+  void load(true);
+  return true;
+}
+
+async function submitDialog() {
+  if (dialogBusy.value) return;
+  formError.value = null;
+  const title = formTitle.value.trim();
+
+  try {
+    if (dialog.value === "add" || dialog.value === "edit") {
+      if (!title) {
+        formError.value = "标题不能为空";
+        return;
+      }
+      const url = formUrl.value.trim();
+      if (!/^https?:\/\//i.test(url)) {
+        formError.value = "只支持 http / https 链接";
+        return;
+      }
+      if (dialog.value === "edit") {
+        const bookmark = editingBookmark.value;
+        if (!bookmark) return;
+        dialogBusy.value = true;
+        const result = await updateBookmark(
+          bookmark.profile,
+          bookmark.id,
+          title === bookmark.title ? null : title,
+          url === bookmark.url ? null : url,
+        );
+        dialogBusy.value = false;
+        applyMutation(result);
+        return;
+      }
+      let parts = partsOf(formFolder.value);
+      const newFolder = formNewFolder.value.trim();
+      dialogBusy.value = true;
+      if (newFolder) {
+        const folder = await createFolder(profileDir.value, parts, newFolder);
+        if (!folder.ok) {
+          dialogBusy.value = false;
+          formError.value = folder.message;
+          return;
+        }
+        parts = [...parts, newFolder];
+      }
+      const result = await createBookmark(profileDir.value, parts, url, title);
+      const ok = applyMutation(result);
+      dialogBusy.value = false;
+      if (ok && addPendingInTree && parts.length > 1) {
+        expanded.value = new Set([...expanded.value, parts.slice(1).join(" / ")]);
+        persistExpanded();
+      }
+      return;
+    }
+
+    if (dialog.value === "move") {
+      const bookmark = editingBookmark.value;
+      if (!bookmark) return;
+      dialogBusy.value = true;
+      const result = await moveBookmark(bookmark.profile, bookmark.id, partsOf(formFolder.value));
+      dialogBusy.value = false;
+      applyMutation(result);
+      return;
+    }
+
+    if (dialog.value === "delete") {
+      const bookmark = editingBookmark.value;
+      if (!bookmark) return;
+      const wasFavorite = favorites.value.has(bookmark.url);
+      dialogBusy.value = true;
+      const result = await deleteBookmark(bookmark.profile, bookmark.id);
+      dialogBusy.value = false;
+      if (result.ok && wasFavorite) {
+        const next = new Set(favorites.value);
+        next.delete(bookmark.url);
+        favorites.value = next;
+        localStorage.setItem(FAV_KEY, JSON.stringify([...next]));
+      }
+      applyMutation(result);
+      return;
+    }
+
+    if (dialog.value === "folder" && folderIntent.value === "create") {
+      const row = editingFolder.value;
+      if (!row) return;
+      if (!title) {
+        formError.value = "文件夹名称不能为空";
+        return;
+      }
+      const parts = row.parts.length ? row.parts.slice(0, -1) : [rootLabel(row.key)];
+      dialogBusy.value = true;
+      const result = await createFolder(profileDir.value, parts, title);
+      dialogBusy.value = false;
+      const ok = applyMutation(result);
+      if (ok) {
+        expanded.value = new Set([...expanded.value, row.key, [...parts, title].join(" / ")]);
+        persistExpanded();
+      }
+    }
+  } catch (err) {
+    dialogBusy.value = false;
+    formError.value = String(err);
+  }
+}
+
+async function renameCurrentFolder(row: FolderRowRef) {
+  const name = formNewFolder.value.trim();
+  if (!name) {
+    formError.value = "文件夹名称不能为空";
+    return;
+  }
+  if (!row.parts.length) {
+    formError.value = "根目录不能重命名";
+    return;
+  }
+  dialogBusy.value = true;
+  try {
+    const result = await renameFolder(profileDir.value, row.parts, name);
+    dialogBusy.value = false;
+    applyMutation(result);
+  } catch (err) {
+    dialogBusy.value = false;
+    formError.value = String(err);
+  }
+}
+
+async function deleteCurrentFolder(row: FolderRowRef) {
+  if (!row.parts.length) {
+    formError.value = "根目录不能删除";
+    return;
+  }
+  if (formNewFolder.value.trim() !== row.name) {
+    formError.value = `请输入文件夹名称「${row.name}」以确认删除`;
+    return;
+  }
+  dialogBusy.value = true;
+  try {
+    const result = await deleteFolder(profileDir.value, row.parts);
+    dialogBusy.value = false;
+    applyMutation(result);
+  } catch (err) {
+    dialogBusy.value = false;
+    formError.value = String(err);
+  }
 }
 
 function toggleStar(bookmark: Bookmark | undefined) {
@@ -633,6 +936,24 @@ function onKeydown(event: KeyboardEvent) {
   if (mod && key.toLowerCase() === "k") {
     event.preventDefault();
     focusSearch();
+    return;
+  }
+  // The tabs section owns its own arrow keys and filter box.
+  if (isTabsView.value && document.activeElement !== searchInput.value) {
+    if (key === "Escape") {
+      onEscape();
+      return;
+    }
+    if (key === "/") {
+      event.preventDefault();
+      focusSearch();
+      return;
+    }
+    return;
+  }
+  if (mod && key.toLowerCase() === "n") {
+    event.preventDefault();
+    openAdd();
     return;
   }
   if (key === "/" && document.activeElement !== searchInput.value) {
@@ -857,7 +1178,7 @@ onBeforeUnmount(() => {
             <button v-if="query" class="search__clear" title="清空 (Esc)" @click="query = ''">✕</button>
           </div>
 
-          <div class="segmented" v-if="nav !== 'vscode'" title="打开书签时使用哪个浏览器">
+          <div class="segmented" v-if="!isVscodeView && !isTabsView" title="打开书签时使用哪个浏览器">
             <button :class="{ 'is-active': openMode === 'edge' }" @click="setMode('edge')">
               Edge 原配置
             </button>
@@ -868,7 +1189,8 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="workspace__meta">
-          <span v-if="searching">搜索结果 {{ rows.length }} 条 · 「{{ query.trim() }}」</span>
+          <span v-if="isTabsView">Edge 当前打开的页面</span>
+          <span v-else-if="searching">搜索结果 {{ rows.length }} 条 · 「{{ query.trim() }}」</span>
           <span v-else-if="nav === 'recent'">按打开时间排序 · {{ rows.length }} 条</span>
           <span v-else-if="nav === 'starred'">我的收藏 · {{ rows.length }} 条</span>
           <span v-else-if="nav === 'duplicates'">同一链接被重复收藏 · {{ rows.length }} 条</span>
@@ -881,7 +1203,7 @@ onBeforeUnmount(() => {
           <span v-else>目录树 · {{ folderCount }} 个文件夹 / {{ rows.length }} 行</span>
 
           <button
-            v-if="!searching && nav !== 'recent' && nav !== 'starred' && nav !== 'duplicates' && !isVscodeView"
+            v-if="isTreeView"
             class="linkbtn"
             title="Ctrl+E"
             @click="allExpanded ? collapseAll() : expandAll()"
@@ -889,39 +1211,45 @@ onBeforeUnmount(() => {
             {{ allExpanded ? "全部折叠" : "全部展开" }}
           </button>
 
-          <span class="meta-chip">
-            <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
-              <path
-                d="M8 2.4c-2.3 0-4.1 1.9-4.1 4.1v2.3l-1 1.7h10.2l-1-1.7V6.5c0-2.2-1.8-4.1-4.1-4.1z"
-                stroke="currentColor"
-                stroke-width="1.1"
-                stroke-linejoin="round"
-              />
-              <path d="M6.6 12.4a1.5 1.5 0 002.8 0" stroke="currentColor" stroke-width="1.1" />
-            </svg>
-            {{ profileCount }} 个配置文件
-          </span>
-          <span v-if="warnings.length" class="meta-chip meta-chip--warn" :title="warnings.join('\n')">
-            ⚠ {{ warnings.length }} 条提示
-          </span>
-          <span class="statusbar__spacer" />
-          <button class="linkbtn" title="导出为 HTML 书签文件（可导入任意浏览器）" @click="exportHtml">
-            导出书签
-          </button>
-          <button class="linkbtn" :disabled="refreshing" @click="refresh">
-            {{ refreshing ? "刷新中…" : "重新扫描" }}
-          </button>
+          <template v-if="!isTabsView">
+            <span class="meta-chip">
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+                <path
+                  d="M8 2.4c-2.3 0-4.1 1.9-4.1 4.1v2.3l-1 1.7h10.2l-1-1.7V6.5c0-2.2-1.8-4.1-4.1-4.1z"
+                  stroke="currentColor"
+                  stroke-width="1.1"
+                  stroke-linejoin="round"
+                />
+                <path d="M6.6 12.4a1.5 1.5 0 002.8 0" stroke="currentColor" stroke-width="1.1" />
+              </svg>
+              {{ profileCount }} 个配置文件
+            </span>
+            <span v-if="warnings.length" class="meta-chip meta-chip--warn" :title="warnings.join('\n')">
+              ⚠ {{ warnings.length }} 条提示
+            </span>
+            <span class="statusbar__spacer" />
+            <button class="linkbtn" title="Ctrl+N" @click="openAdd">新建书签</button>
+            <button class="linkbtn" title="导出为 HTML 书签文件（可导入任意浏览器）" @click="exportHtml">
+              导出书签
+            </button>
+            <button class="linkbtn" :disabled="refreshing" @click="refresh">
+              {{ refreshing ? "刷新中…" : "重新扫描" }}
+            </button>
+          </template>
+          <span v-else class="statusbar__spacer" />
         </div>
 
-        <CurrentPage
-          v-if="!isVscodeView"
+        <OpenTabs
+          v-if="isTabsView"
           :folders="folderOptions"
           :profile="defaultProfile"
           @notify="showToast"
           @refresh="refresh"
+          @toggle="hideWindow"
+          @count="onTabCount"
         />
 
-        <div ref="listEl" class="list">
+        <div v-if="!isTabsView" ref="listEl" class="list">
           <div v-if="loading" class="empty">
             <div class="empty__icon">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
@@ -989,7 +1317,13 @@ onBeforeUnmount(() => {
                 :depth="row.depth"
                 :expanded="row.expanded"
                 :selected="index === selected"
+                :manageable="row.parts.length > 0"
                 @toggle="toggleFolder(row.key)"
+                @open="toggleFolder(row.key)"
+                @add-bookmark="selectRow(index); openAdd()"
+                @new-folder="selectRow(index); openFolderDialog(row, 'create')"
+                @rename="selectRow(index); openFolderDialog(row, 'rename')"
+                @delete="selectRow(index); openFolderDialog(row, 'delete')"
               />
               <VscodeRow
                 v-else-if="row.kind === 'vscode'"
@@ -1009,23 +1343,163 @@ onBeforeUnmount(() => {
                 :depth="row.depth"
                 @open="open(row)"
                 @star="toggleStar(row.bookmark)"
+                @edit="openEdit(row.bookmark)"
+                @move="openMove(row.bookmark)"
+                @delete="openDelete(row.bookmark)"
               />
             </template>
           </div>
         </div>
 
         <footer class="statusbar">
-          <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
-          <span><kbd>←</kbd><kbd>→</kbd> 折叠/展开</span>
-          <span><kbd>Enter</kbd> 打开</span>
-          <span><kbd>Ctrl</kbd><kbd>D</kbd> 收藏</span>
-          <span><kbd>Ctrl</kbd><kbd>K</kbd> 搜索</span>
-          <span><kbd>Esc</kbd> 清空 / 关闭</span>
-          <span class="statusbar__spacer" />
-          <span v-if="current?.kind === 'bookmark'" class="row__url">{{ current.bookmark.url }}</span>
-          <span v-else-if="current?.kind === 'folder'" class="row__url">{{ current.name }} · {{ current.total }} 条</span>
+          <template v-if="!isTabsView">
+            <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+            <span><kbd>←</kbd><kbd>→</kbd> 折叠/展开</span>
+            <span><kbd>Enter</kbd> 打开</span>
+            <span><kbd>Ctrl</kbd><kbd>D</kbd> 收藏</span>
+            <span><kbd>Ctrl</kbd><kbd>N</kbd> 新建</span>
+            <span><kbd>Esc</kbd> 清空 / 关闭</span>
+            <span class="statusbar__spacer" />
+            <span v-if="current?.kind === 'bookmark'" class="row__url">{{ current.bookmark.url }}</span>
+            <span v-else-if="current?.kind === 'folder'" class="row__url">{{ current.name }} · {{ current.total }} 条</span>
+          </template>
+          <template v-else>
+            <span><kbd>↑</kbd><kbd>↓</kbd> 选择标签页</span>
+            <span><kbd>Enter</kbd> / 双击 打开</span>
+            <span class="statusbar__spacer" />
+            <span>行内按钮：打开 · 复制 · 收藏</span>
+          </template>
         </footer>
       </main>
+    </div>
+
+    <!-- ---------------------------------------------------------- editor dialog -->
+    <div v-if="dialog" class="modal" @click.self="closeDialog">
+      <div class="modal__card" role="dialog" aria-modal="true">
+        <div class="modal__head">
+          <span class="modal__title">
+            <template v-if="dialog === 'add'">新建书签</template>
+            <template v-else-if="dialog === 'edit'">编辑书签</template>
+            <template v-else-if="dialog === 'move'">移动到文件夹</template>
+            <template v-else-if="dialog === 'delete'">删除书签</template>
+            <template v-else-if="folderIntent === 'create'">新建子文件夹</template>
+            <template v-else-if="folderIntent === 'rename'">重命名文件夹</template>
+            <template v-else>删除文件夹</template>
+          </span>
+        </div>
+
+        <template v-if="dialog === 'add' || dialog === 'edit'">
+          <label class="field">
+            <span class="field__label">标题</span>
+            <input v-model="formTitle" class="field__input" type="text" spellcheck="false" placeholder="书签名称" />
+          </label>
+          <label class="field">
+            <span class="field__label">网址</span>
+            <input v-model="formUrl" class="field__input" type="text" spellcheck="false" placeholder="https://…" />
+          </label>
+          <template v-if="dialog === 'add'">
+            <label class="field">
+              <span class="field__label">收藏到</span>
+              <select v-model="formFolder" class="field__input">
+                <option v-for="folder in folderOptions" :key="folder.label" :value="folder.label">
+                  {{ folder.label }}
+                </option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field__label">同时新建子文件夹（可选）</span>
+              <input v-model="formNewFolder" class="field__input" type="text" spellcheck="false" placeholder="留空则直接放进上方文件夹" />
+            </label>
+          </template>
+          <p v-else-if="dialog === 'edit' && editingBookmark" class="modal__hint">
+            当前位于 {{ editingBookmark.path || editingBookmark.rootLabel }}
+          </p>
+        </template>
+
+        <template v-else-if="dialog === 'move'">
+          <p v-if="editingBookmark" class="modal__target">{{ editingBookmark.title }}</p>
+          <label class="field">
+            <span class="field__label">目标文件夹</span>
+            <select v-model="formFolder" class="field__input">
+              <option v-for="folder in folderOptions" :key="folder.label" :value="folder.label">
+                {{ folder.label }}
+              </option>
+            </select>
+          </label>
+        </template>
+
+        <template v-else-if="dialog === 'delete'">
+          <p v-if="editingBookmark" class="modal__target">
+            确定删除「{{ editingBookmark.title }}」吗？
+          </p>
+          <p v-if="editingBookmark" class="row__url">{{ editingBookmark.url }}</p>
+          <p class="modal__hint">删除前会自动备份到 %APPDATA%\\Lumen\\backups。</p>
+        </template>
+
+        <template v-else-if="dialog === 'folder' && editingFolder">
+          <p class="modal__target">{{ editingFolder.key }}</p>
+          <label v-if="folderIntent === 'create'" class="field">
+            <span class="field__label">子文件夹名称</span>
+            <input v-model="formTitle" class="field__input" type="text" spellcheck="false" placeholder="例如：设计资料" />
+          </label>
+          <template v-else-if="folderIntent === 'rename'">
+            <label class="field">
+              <span class="field__label">新的文件夹名称</span>
+              <input v-model="formNewFolder" class="field__input" type="text" spellcheck="false" :placeholder="editingFolder.name" />
+            </label>
+          </template>
+          <template v-else>
+            <p class="modal__hint">文件夹内的所有书签会一并删除，删除前会自动备份。</p>
+            <label class="field">
+              <span class="field__label">输入「{{ editingFolder.name }}」以确认删除</span>
+              <input v-model="formNewFolder" class="field__input" type="text" spellcheck="false" :placeholder="editingFolder.name" />
+            </label>
+          </template>
+        </template>
+
+        <p v-if="formError" class="modal__error">{{ formError }}</p>
+
+        <div class="modal__actions">
+          <button class="btn" @click="closeDialog">取消</button>
+          <template v-if="dialog === 'add' || dialog === 'edit'">
+            <button class="btn btn--primary" :disabled="dialogBusy" @click="submitDialog">
+              {{ dialog === "add" ? "添加" : "保存" }}
+            </button>
+          </template>
+          <template v-else-if="dialog === 'move'">
+            <button class="btn btn--primary" :disabled="dialogBusy" @click="submitDialog">移动</button>
+          </template>
+          <template v-else-if="dialog === 'delete'">
+            <button class="btn btn--danger" :disabled="dialogBusy" @click="submitDialog">删除</button>
+          </template>
+          <template v-else-if="dialog === 'folder' && editingFolder">
+            <button
+              v-if="folderIntent === 'create'"
+              class="btn btn--primary"
+              :disabled="dialogBusy"
+              @click="submitDialog"
+            >
+              创建
+            </button>
+            <button
+              v-else-if="folderIntent === 'rename'"
+              class="btn btn--primary"
+              :disabled="dialogBusy"
+              @click="renameCurrentFolder(editingFolder)"
+            >
+              重命名
+            </button>
+            <button
+              v-else
+              class="btn btn--danger"
+              :disabled="dialogBusy"
+              @click="deleteCurrentFolder(editingFolder)"
+            >
+              删除文件夹
+            </button>
+          </template>
+        </div>
+      </div>
     </div>
 
     <transition name="toast">

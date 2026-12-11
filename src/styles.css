@@ -492,162 +492,164 @@ input {
   background: color-mix(in oklab, var(--brand-mango) 14%, transparent);
 }
 
-/* ---------- current page ---------- */
-.now {
-  flex: none;
+/* ---------- open tabs section ---------- */
+.tabs {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  margin: 0 20px 10px;
-  padding: 7px 9px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: color-mix(in oklab, var(--card) 72%, transparent);
+  gap: 8px;
+  padding: 2px 12px 12px;
 }
 
-.now.is-idle {
-  background: color-mix(in oklab, var(--muted) 55%, transparent);
-}
-
-.now__head {
+.tabs__head {
   display: flex;
   align-items: center;
-  gap: 7px;
-  min-height: 24px;
+  gap: 8px;
+  padding: 4px 6px 4px 10px;
 }
 
-.now__toggle {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
-  color: var(--muted-foreground);
-}
-
-.now__toggle:hover {
-  background: var(--muted);
-  color: var(--foreground);
-}
-
-.now__count {
+.tabs__count {
   font-size: 0.75rem;
   font-weight: 600;
   color: var(--foreground);
 }
 
-.now__spacer {
-  flex: 1;
+.tabs__head .btn {
+  margin-left: auto;
 }
 
-.now__list {
+.search--compact {
+  margin: 0 4px;
+}
+
+.tablist {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  max-height: 138px;
-  overflow-y: auto;
-  padding-right: 2px;
+  gap: 4px;
+  padding: 2px 2px 4px 4px;
 }
 
-.tabrow {
+.tabcard {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 6px;
+  gap: 11px;
+  min-height: 50px;
+  padding: 7px 10px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 10px;
   text-align: left;
-  transition: background 110ms ease, border-color 110ms ease;
+  transition: background 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
 }
 
-.tabrow:hover {
-  background: color-mix(in oklab, var(--muted) 70%, transparent);
+.tabcard:hover {
+  background: color-mix(in oklab, var(--muted) 55%, transparent);
 }
 
-.tabrow.is-picked {
+.tabcard.is-picked {
   background: var(--card);
-  border-color: color-mix(in oklab, var(--primary) 26%, var(--border));
+  border-color: color-mix(in oklab, var(--primary) 22%, var(--border));
+  box-shadow: var(--shadow-subtle);
 }
 
-.tabrow__main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.tabrow__title {
-  font-size: 0.75rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.tabrow__url {
-  font-size: 0.625rem;
-  color: var(--muted-foreground);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.tabrow__active {
-  flex: none;
-  font-size: 9px;
-  line-height: 14px;
-  padding: 0 5px;
-  border-radius: 999px;
-  color: var(--primary-foreground);
-  background: var(--primary);
-}
-
-.now__badge {
-  width: 28px;
-  height: 28px;
+.tabcard__badge {
+  width: 30px;
+  height: 30px;
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 8px;
-  font-size: 12px;
+  border-radius: 9px;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--badge-fg);
   background: var(--badge-bg);
 }
 
-.now__main {
+.tabcard__main {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
-.now__title {
-  font-size: 0.8125rem;
-  font-weight: 600;
+.tabcard__title {
+  font-size: var(--font-content-primary);
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.now__url {
-  font-size: 0.6875rem;
+.tabcard__url {
+  font-size: var(--font-content-secondary);
   color: var(--muted-foreground);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.now__rest {
-  opacity: 0.65;
+.tabcard__url b {
+  font-weight: 600;
+  color: color-mix(in oklab, var(--foreground) 82%, transparent);
 }
 
-.now__actions {
+.tabcard__rest {
+  opacity: 0.6;
+}
+
+.tabcard__active {
+  flex: none;
+  font-size: 9px;
+  line-height: 15px;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: var(--primary-foreground);
+  background: var(--primary);
+}
+
+.tabcard__actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  opacity: 0;
+  transition: opacity 110ms ease;
+}
+
+.tabcard:hover .tabcard__actions,
+.tabcard.is-picked .tabcard__actions,
+.tabcard:focus-visible .tabcard__actions {
+  opacity: 1;
+}
+
+.tabcard__actions .iconbtn {
+  opacity: 1;
+}
+
+.tabs__actions {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: none;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.tabs__newfolder {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--card);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.6875rem;
 }
 
 .now__folder select {
@@ -660,6 +662,12 @@ input {
   color: var(--foreground);
   font: inherit;
   font-size: 0.6875rem;
+}
+
+.btn.is-on {
+  border-color: var(--primary);
+  background: var(--primary-subtle);
+  color: var(--primary);
 }
 
 .btn {
@@ -1577,4 +1585,125 @@ kbd {
   * {
     transition: none !important;
   }
+}
+
+
+.frow__actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 110ms ease;
+}
+
+.frow:hover .frow__actions,
+.frow.is-selected .frow__actions {
+  opacity: 1;
+}
+
+.frow__actions .iconbtn {
+  opacity: 1;
+}
+
+/* ---------- editor dialog ---------- */
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgb(40 28 12 / 26%);
+  backdrop-filter: blur(2px);
+}
+
+:root[data-theme="dark"] .modal {
+  background: rgb(0 0 0 / 52%);
+}
+
+.modal__card {
+  width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  box-shadow: var(--shadow-dialog);
+  color: var(--foreground);
+}
+
+.modal__head {
+  display: flex;
+  align-items: center;
+}
+
+.modal__title {
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.modal__target {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+
+.modal__hint {
+  font-size: var(--font-content-secondary);
+  color: var(--muted-foreground);
+}
+
+.modal__error {
+  font-size: var(--font-content-secondary);
+  color: var(--destructive);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.field__label {
+  font-size: var(--font-content-secondary);
+  color: var(--muted-foreground);
+}
+
+.field__input {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--workspace);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.75rem;
+}
+
+.field__input:focus {
+  outline: 2px solid color-mix(in oklab, var(--ring) 45%, transparent);
+  outline-offset: 1px;
+  border-color: var(--ring);
+}
+
+.modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.btn--danger {
+  border-color: transparent;
+  background: var(--destructive);
+  color: var(--primary-foreground);
+  font-weight: 600;
+}
+
+.btn--danger:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--destructive) 86%, var(--foreground));
 }

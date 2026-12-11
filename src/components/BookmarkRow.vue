@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { FolderInput, Pencil, Trash2 } from "@lucide/vue";
 import type { Bookmark } from "../lib/types";
 
 const props = defineProps<{
@@ -12,7 +13,13 @@ const props = defineProps<{
   depth: number;
 }>();
 
-const emit = defineEmits<{ open: []; star: [] }>();
+const emit = defineEmits<{
+  open: [];
+  star: [];
+  edit: [];
+  move: [];
+  delete: [];
+}>();
 
 interface Segment {
   text: string;
@@ -109,6 +116,15 @@ const badgeHue = computed(() => {
       <span class="row__url" :title="bookmark.url">{{ host }}</span>
       <span v-if="bookmark.duplicates > 0" class="pill" title="同一链接出现在多个位置">×{{ bookmark.duplicates + 1 }}</span>
       <span v-if="showProfile" class="pill">{{ bookmark.profileLabel }}</span>
+      <button class="iconbtn" title="移动到文件夹" @click.stop="emit('move')">
+        <FolderInput :size="13" />
+      </button>
+      <button class="iconbtn" title="编辑标题或网址" @click.stop="emit('edit')">
+        <Pencil :size="13" />
+      </button>
+      <button class="iconbtn" title="删除书签" @click.stop="emit('delete')">
+        <Trash2 :size="13" />
+      </button>
       <button
         class="iconbtn"
         :class="{ 'is-starred': starred }"

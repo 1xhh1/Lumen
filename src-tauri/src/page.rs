@@ -717,11 +717,17 @@ fn backup_dir() -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Several tests redirect Edge/UserProfile env vars; keep them serial.
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    /// Shared with `crud::tests`: those env vars are process-wide, so a single
+    /// lock must guard every test module that mutates them.
+    pub(crate) fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
 
     #[test]
     fn encoded_command_is_utf16le_base64() {
@@ -797,7 +803,7 @@ mod tests {
 
     #[test]
     fn add_bookmark_round_trip_in_temp_profile() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = env_lock();
         let dir = std::env::temp_dir().join("lumen_add_test");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("Default")).unwrap();
@@ -848,7 +854,7 @@ mod tests {
 
     #[test]
     fn export_html_writes_netscape_file() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = env_lock();
         let root = std::env::temp_dir().join("lumen_export_test");
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("Default")).unwrap();

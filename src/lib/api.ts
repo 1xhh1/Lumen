@@ -74,6 +74,64 @@ export function exportBookmarks(): Promise<string> {
   return invoke<string>("export_bookmarks");
 }
 
+/** Result of any bookmark mutation (create / rename / move / delete). */
+export interface MutateResult {
+  ok: boolean;
+  message: string;
+  verified: boolean;
+  backup: string;
+}
+
+export function createFolder(
+  profile: string,
+  folderPath: string[],
+  name: string,
+): Promise<MutateResult> {
+  return invoke<MutateResult>("create_folder", { profile, folderPath, name });
+}
+
+export function createBookmark(
+  profile: string,
+  folderPath: string[],
+  url: string,
+  title: string,
+): Promise<MutateResult> {
+  return invoke<MutateResult>("create_bookmark", { profile, folderPath, url, title });
+}
+
+export function updateBookmark(
+  profile: string,
+  id: string,
+  title: string | null,
+  url: string | null,
+): Promise<MutateResult> {
+  return invoke<MutateResult>("update_bookmark", { profile, id, title, url });
+}
+
+export function deleteBookmark(profile: string, id: string): Promise<MutateResult> {
+  return invoke<MutateResult>("delete_bookmark", { profile, id });
+}
+
+export function moveBookmark(
+  profile: string,
+  id: string,
+  folderPath: string[],
+): Promise<MutateResult> {
+  return invoke<MutateResult>("move_bookmark", { profile, id, folderPath });
+}
+
+export function renameFolder(
+  profile: string,
+  folderPath: string[],
+  name: string,
+): Promise<MutateResult> {
+  return invoke<MutateResult>("rename_folder", { profile, folderPath, name });
+}
+
+export function deleteFolder(profile: string, folderPath: string[]): Promise<MutateResult> {
+  return invoke<MutateResult>("delete_folder", { profile, folderPath });
+}
+
 export interface VscodeEntry {
   uri: string;
   name: string;
