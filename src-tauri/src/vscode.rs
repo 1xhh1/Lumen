@@ -477,8 +477,8 @@ mod tests {
     #[test]
     fn decodes_local_uri() {
         assert_eq!(
-            local_path("file:///d%3A/work/12_project/PROJ"),
-            "D:\\LH\\WorkSpace\\12_project\\PROJ"
+            local_path("file:///d%3A/work/12_project/demo"),
+            "D:\\work\\12_project\\demo"
         );
         assert_eq!(
             local_path("file:///c%3A/esp_projects/lynx"),
@@ -505,8 +505,8 @@ mod tests {
 
     #[test]
     fn names_folders_by_last_segment() {
-        assert_eq!(display_name("folder", "D:\\LH\\WorkSpace\\PROJ"), "PROJ");
-        assert_eq!(display_name("folder", "D:\\LH\\WorkSpace\\PROJ\\"), "PROJ");
+        assert_eq!(display_name("folder", "D:\\work\\demo-project"), "demo-project");
+        assert_eq!(display_name("folder", "D:\\work\\demo-project\\"), "demo-project");
     }
 
     #[test]

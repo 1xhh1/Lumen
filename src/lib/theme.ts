@@ -26,7 +26,7 @@ function resolved(mode: Mode): "light" | "dark" {
 }
 
 /**
- * Applies MangoDisk's two-axis theme model: the palette lives on
+ * Applies the two-axis theme model shared with the MangoDisk design: the palette lives on
  * `data-color-theme`, the light/dark mode on `data-theme`.
  */
 export function applyTheme(state: ThemeState): void {

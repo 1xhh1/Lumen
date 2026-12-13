@@ -5,3 +5,4 @@ src-tauri/gen/
 .smoke/
 *.log
 .DS_Store
+*.pdb

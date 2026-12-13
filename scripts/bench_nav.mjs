@@ -26,7 +26,7 @@ const vscode = {
     name: `project-${i}`,
     path: `D:\\proj\\p${i}`,
     kind: i % 13 === 0 ? "remote:ssh-remote" : i % 17 === 0 ? "workspace" : "folder",
-    remoteHost: i % 13 === 0 ? "10.0.0.5" : "",
+    remoteHost: i % 13 === 0 ? "203.0.113.5" : "",
     lastUsedMs: Date.now() - i * 60_000,
     exists: true,
   })),

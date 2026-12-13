@@ -30,8 +30,8 @@ interface DetectContext {
 }
 
 const JIRA_KEY = "lumen.jiraBase";
-/** Their intranet Jira; overridable from the settings panel. */
-export const DEFAULT_JIRA_BASE = "http://203.0.113.200:8003/browse/";
+/** Placeholder Jira base; point it at your own server from the settings panel. */
+export const DEFAULT_JIRA_BASE = "http://jira.example.com/browse/";
 
 /** localStorage is absent when the module is exercised from Node tests. */
 function store(): Storage | null {
@@ -55,7 +55,7 @@ export function setJiraBase(value: string): void {
   else storage.removeItem(JIRA_KEY);
 }
 
-/** `PROJ-1672`, `PROJ-423`, `ABC-1` -- Jira issue keys, not paths. */
+/** `PROJ-123`, `ABC-1` -- Jira issue keys, not paths. */
 const JIRA_RE = /^[A-Za-z][A-Za-z0-9]{0,9}-\d{1,6}$/;
 const URL_RE = /^(https?):\/\/\S+$/i;
 const IP_RE = /^\d{1,3}(\.\d{1,3}){3}(:\d+)?(\/\S*)?$/;

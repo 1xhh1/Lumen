@@ -7,7 +7,7 @@ globalThis.localStorage = {
 };
 
 const { detect, jiraBase, setJiraBase } = await import(
-  "file:///D:/work/02_Information/inter/mangomark/src/lib/detect.ts"
+  new URL("../src/lib/detect.ts", import.meta.url).href
 );
 
 const calls = [];
@@ -24,7 +24,7 @@ const checks = [];
 const check = (name, pass) => checks.push([name, pass]);
 
 check("jira key", detect("PROJ-1672", ctx)?.kind === "jira");
-check("jira key lower", detect("s5-423", ctx)?.subtitle.endsWith("PROJ-423"));
+check("jira key lower", detect("proj-423", ctx)?.subtitle.endsWith("PROJ-423"));
 check("jira url uses base", (() => {
   setJiraBase("http://jira.local/browse/");
   return detect("ABC-7", ctx)?.subtitle === "http://jira.local/browse/ABC-7";
@@ -33,9 +33,9 @@ check("jira base normalises slash", jiraBase().endsWith("/"));
 
 check("https url", detect("https://example.com/x", ctx)?.kind === "url");
 check("bare host", detect("doc.rust-lang.org/book", ctx)?.subtitle === "https://doc.rust-lang.org/book");
-check("intranet ip -> http", detect("203.0.113.200:8004/pages/x", ctx)?.subtitle === "http://203.0.113.200:8004/pages/x");
+check("bare ip -> http", detect("203.0.113.200:8004/pages/x", ctx)?.subtitle === "http://203.0.113.200:8004/pages/x");
 
-check("windows path", detect("D:\\LH\\WorkSpace\\PROJ", ctx)?.kind === "path");
+check("windows path", detect("D:\\work\\proj", ctx)?.kind === "path");
 check("forward path", detect("D:/work", ctx)?.kind === "path");
 check("quoted path", detect('"D:/work"', ctx)?.kind === "path");
 check("path has 3 actions", detect("D:/work", ctx)?.actions.length === 3);

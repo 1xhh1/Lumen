@@ -2,7 +2,7 @@
 name = "lumen"
 version = "0.1.0"
 description = "Lumen - one keystroke to your bookmarks, browser tabs and VS Code workspaces"
-authors = ["lumen-dev"]
+authors = ["Lumen Contributors"]
 edition = "2021"
 rust-version = "1.77"
 

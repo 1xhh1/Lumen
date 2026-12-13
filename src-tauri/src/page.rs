@@ -770,8 +770,8 @@ mod tests {
     #[test]
     fn tab_titles_lose_memory_annotations() {
         assert_eq!(
-            clean_tab_title("[PROJ-279] 确认串口 - Jira - 已丢弃 - 内存使用率 - 200 MB"),
-            "[PROJ-279] 确认串口 - Jira"
+            clean_tab_title("[PROJ-279] 发布检查 - Jira - 已丢弃 - 内存使用率 - 200 MB"),
+            "[PROJ-279] 发布检查 - Jira"
         );
         assert_eq!(clean_tab_title("企业微信"), "企业微信");
         assert_eq!(
