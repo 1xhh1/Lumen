@@ -60,5 +60,18 @@ fn main() {
         return;
     }
 
+    // Headless helper: `lumen.exe --dump-notes` prints the note store as JSON
+    // so the storage layer can be inspected or used as a fixture without the UI.
+    if std::env::args().any(|arg| arg == "--dump-notes") {
+        match serde_json::to_string(&lumen_lib::dump_notes()) {
+            Ok(json) => println!("{json}"),
+            Err(err) => {
+                eprintln!("failed to serialise notes: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
     lumen_lib::run()
 }

@@ -1,11 +1,13 @@
 mod actions;
 mod bookmarks;
+mod notes;
 mod open;
 mod page;
 mod vscode;
 
 use actions::SshHost;
 use bookmarks::Snapshot;
+use notes::NotesSnapshot;
 use page::{AddResult, EdgeTabs};
 use std::path::PathBuf;
 use tauri::{Emitter, Manager};
@@ -117,6 +119,63 @@ fn hide_window(app: tauri::AppHandle) {
     }
 }
 
+// ---- quick notes -----------------------------------------------------------
+// Small file, but it sits on the same disk as everything else: parse and write
+// on the blocking pool so a slow disk never stalls the sidebar highlight.
+
+/// Pinned-first, newest-edit-first ordering happens here so the UI stays dumb.
+#[tauri::command]
+async fn notes_list() -> NotesSnapshot {
+    tauri::async_runtime::spawn_blocking(|| notes::sorted(notes::load_cached()))
+        .await
+        .unwrap_or_default()
+}
+
+/// Cheap fingerprint of notes.json for idle polling; never parses the file.
+#[tauri::command]
+async fn notes_revision() -> u64 {
+    tauri::async_runtime::spawn_blocking(notes::current_revision)
+        .await
+        .unwrap_or(0)
+}
+
+#[tauri::command]
+async fn notes_add(content: String) -> NotesSnapshot {
+    tauri::async_runtime::spawn_blocking(move || notes::sorted(notes::add(&content)))
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn notes_update(id: String, content: String) -> NotesSnapshot {
+    tauri::async_runtime::spawn_blocking(move || notes::sorted(notes::update(&id, &content)))
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn notes_toggle_pin(id: String) -> NotesSnapshot {
+    tauri::async_runtime::spawn_blocking(move || notes::sorted(notes::toggle_pin(&id)))
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn notes_delete(id: String) -> NotesSnapshot {
+    tauri::async_runtime::spawn_blocking(move || notes::sorted(notes::delete(&id)))
+        .await
+        .unwrap_or_default()
+}
+
+/// Returns the note text for the UI to place on the clipboard (the clipboard
+/// plugin is not part of this build).
+#[tauri::command]
+async fn notes_copy(id: String) -> String {
+    tauri::async_runtime::spawn_blocking(move || notes::copy_text(&id))
+        .await
+        .unwrap_or_default()
+}
+
 /// Opens a local folder/file: "explorer" | "vscode" | "terminal" | "reveal".
 #[tauri::command]
 async fn open_path(path: String, mode: String) -> Result<(), String> {
@@ -158,6 +217,11 @@ pub fn with_git(snapshot: VscodeSnapshot) -> VscodeSnapshot {
 /// Exposed for the `--open-vscode` CLI flag in `main.rs`.
 pub fn open_vscode(uri: &str, kind: &str) -> Result<(), String> {
     vscode::open(uri, kind)
+}
+
+/// Exposed for the `--dump-notes` CLI flag in `main.rs`.
+pub fn dump_notes() -> NotesSnapshot {
+    notes::dump()
 }
 
 /// Summon/dismiss key. Registered from Rust so it works without the window
@@ -372,7 +436,14 @@ pub fn run() {
             hide_window,
             open_path,
             ssh_hosts,
-            ssh_open
+            ssh_open,
+            notes_list,
+            notes_revision,
+            notes_add,
+            notes_update,
+            notes_toggle_pin,
+            notes_delete,
+            notes_copy
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

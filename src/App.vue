@@ -7,6 +7,7 @@ import BookmarkRow from "./components/BookmarkRow.vue";
 import FolderRow from "./components/FolderRow.vue";
 import CurrentPage from "./components/OpenTabs.vue";
 import VscodeRow from "./components/VscodeRow.vue";
+import NotesRow from "./components/NotesRow.vue";
 import ActionCard from "./components/ActionCard.vue";
 import {
   bookmarksRevision,
@@ -19,12 +20,20 @@ import {
   vscodeDirty,
   vscodeOpen,
   vscodeRecent,
+  notesAdd,
+  notesCopy,
+  notesDelete,
+  notesList,
+  notesTogglePin,
+  notesUpdate,
   type FolderOption,
+  type Note,
+  type NotesSnapshot,
   type VscodeEntry,
 } from "./lib/api";
 import { detect as detectInput, type Detected } from "./lib/detect";
 import { hideWindow } from "./lib/window";
-import { searchBookmarks } from "./lib/search";
+import { searchBookmarks, searchNotes } from "./lib/search";
 import {
   allFolderKeys,
   buildTree,
@@ -46,6 +55,7 @@ type Row =
       depth: number;
     }
   | { kind: "vscode"; entry: VscodeEntry; depth: number }
+  | { kind: "note"; note: Note; textMatches: number[]; depth: number }
   | { kind: "action"; detected: Detected; depth: number };
 
 interface RecentEntry {
@@ -113,6 +123,8 @@ const openMode = ref<OpenMode>(readMode());
 const vscodeEntries = ref<VscodeEntry[]>([]);
 const vscodeInstalled = ref(true);
 const vscodeLoaded = ref(false);
+const notesSnapshot = ref<NotesSnapshot | null>(null);
+const editingNoteId = ref<string | null>(null);
 const selected = ref(0);
 const toastMsg = ref<string | null>(null);
 const searchInput = ref<HTMLInputElement | null>(null);
@@ -130,6 +142,7 @@ const warnings = computed<string[]>(() => snapshot.value?.warnings ?? []);
 const profileCount = computed(() => snapshot.value?.profiles.length ?? 0);
 const searching = computed(() => query.value.trim().length > 0);
 const isVscodeView = computed(() => nav.value.startsWith("vscode"));
+const isNotesView = computed(() => nav.value === "notes");
 
 const compareBookmarks = (a: Bookmark, b: Bookmark) => {
   const starA = favorites.value.has(a.url) ? 0 : 1;
@@ -204,6 +217,21 @@ const contentRows = computed<Row[]>(() => {
         )
       : scoped;
     return list.map((entry) => ({ kind: "vscode" as const, entry, depth: 0 }));
+  }
+
+  if (isNotesView.value) {
+    const notes = notesSnapshot.value?.notes ?? [];
+    if (!text) {
+      return notes.map((note) => ({ kind: "note" as const, note, textMatches: [], depth: 0 }));
+    }
+    // The backend keeps pinned-first/newest-first order; searchNotes keeps
+    // that order because its sort is stable for equal scores.
+    return searchNotes(notes, text).map((hit) => ({
+      kind: "note" as const,
+      note: hit.note,
+      textMatches: hit.textMatches,
+      depth: 0,
+    }));
   }
 
   if (text) {
@@ -312,6 +340,7 @@ function rowKey(row: Row, index: number): string {
   if (row.kind === "folder") return `f:${row.key}`;
   if (row.kind === "action") return "a:detected";
   if (row.kind === "vscode") return `v:${row.entry.uri}`;
+  if (row.kind === "note") return `n:${row.note.id}`;
   return `b:${row.bookmark.profile}-${row.bookmark.id}-${index}`;
 }
 
@@ -349,6 +378,7 @@ const counts = computed(() => {
     vscode: vscodeEntries.value.length,
     vscodeRemote: vscodeEntries.value.filter((entry) => entry.kind.startsWith("remote")).length,
     vscodeWorkspace: vscodeEntries.value.filter((entry) => entry.kind === "workspace").length,
+    notes: notesSnapshot.value?.notes.length ?? 0,
   };
 });
 
@@ -372,6 +402,7 @@ const navItems = computed(() => {
   items.push({ key: "vscode", label: "全部项目", count: counts.value.vscode });
   items.push({ key: "vscodeRemote", label: "远程会话", count: counts.value.vscodeRemote });
   items.push({ key: "vscodeWorkspace", label: "工作区文件", count: counts.value.vscodeWorkspace });
+  items.push({ key: "notes", label: "便签", count: counts.value.notes });
   return items;
 });
 
@@ -382,6 +413,7 @@ const subtitle = computed(() => {
       nav.value === "vscodeRemote" ? "个远程会话" : nav.value === "vscodeWorkspace" ? "个工作区文件" : "个 VS Code 项目";
     return `${rows.value.length} ${unit}`;
   }
+  if (isNotesView.value) return `${rows.value.length} 条便签`;
   return `${bookmarks.value.length} 条书签 · ${folderCount.value} 个文件夹`;
 });
 
@@ -390,6 +422,29 @@ const current = computed<Row | undefined>(() => rows.value[selected.value]);
 const allExpanded = computed(() => {
   const keys = allFolderKeys(treeRoots.value);
   return keys.length > 0 && keys.every((key) => expanded.value.has(key));
+});
+
+const emptyTitle = computed(() => {
+  if (isNotesView.value) return searching.value ? "没有匹配的便签" : "还没有便签";
+  return searching.value ? "没有匹配的书签" : "这里还没有书签";
+});
+
+const emptyHint = computed(() => {
+  if (isNotesView.value) {
+    return searching.value
+      ? "试试更短的关键词，或用空格分隔多个词。"
+      : "在搜索框输入文字后按 Ctrl+S 即可存为便签。";
+  }
+  if (searching.value) return "试试更短的关键词，或用空格分隔多个词，例如「edge 文档」。";
+  if (nav.value === "starred") return "在列表里点右侧的星标即可收藏常用书签。";
+  if (nav.value === "recent") return "打开过的书签会按时间出现在这里。";
+  if (nav.value === "duplicates") return "没有发现重复收藏的链接，很干净。";
+  if (isVscodeView.value) {
+    return vscodeInstalled.value
+      ? "还没有 VS Code 工作区记录；在 VS Code 里打开一个项目后就会出现在这里。"
+      : "未检测到 VS Code（Code.exe），请先安装。";
+  }
+  return "确认 Edge 中已保存书签，然后点击右上角「重新扫描」。";
 });
 
 function showToast(message: string) {
@@ -442,9 +497,108 @@ async function loadDirty() {
   }
 }
 
+// ---- quick notes -----------------------------------------------------------
+// Notes live in their own snapshot + poll cycle; a change here never touches
+// the bookmark or VS Code caches.
+
+async function loadNotes() {
+  try {
+    const next = await notesList();
+    notesSnapshot.value = next;
+    if (next.warning) showToast(next.warning);
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
+function applyNotes(next: NotesSnapshot) {
+  notesSnapshot.value = next;
+  if (next.warning) showToast(next.warning);
+}
+
+async function saveNoteFromInput() {
+  const content = query.value.trim();
+  if (!content) return;
+  try {
+    applyNotes(await notesAdd(content));
+    query.value = "";
+    showToast("已保存便签");
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
+async function onNoteCopy(note: Note) {
+  try {
+    const text = await notesCopy(note.id);
+    if (!text) {
+      showToast("便签不存在或已被删除");
+      return;
+    }
+    await navigator.clipboard.writeText(text);
+    showToast("便签已复制");
+  } catch {
+    showToast("复制失败");
+  }
+}
+
+async function onNoteTogglePin(note: Note) {
+  try {
+    applyNotes(await notesTogglePin(note.id));
+    showToast(note.pinned ? "已取消置顶" : "已置顶");
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
+function onNoteEdit(note: Note) {
+  editingNoteId.value = note.id;
+  // The NotesRow component takes over focus and draft state via its watcher.
+}
+
+async function commitNoteEdit(text: string) {
+  const id = editingNoteId.value;
+  const content = text.trim();
+  editingNoteId.value = null;
+  if (!id) return;
+  if (!content) {
+    showToast("内容为空，未修改");
+    return;
+  }
+  try {
+    applyNotes(await notesUpdate(id, content));
+    showToast("便签已更新");
+  } catch (err) {
+    showToast(String(err));
+  } finally {
+    focusSearch();
+  }
+}
+
+function cancelNoteEdit() {
+  editingNoteId.value = null;
+  focusSearch();
+}
+
+/** Deleting a note is destructive, so it asks first. */
+async function onNoteDelete(note: Note) {
+  const preview = note.content.length > 24 ? `${note.content.slice(0, 24)}…` : note.content;
+  if (!window.confirm(`删除这条便签？\n「${preview}」`)) return;
+  try {
+    applyNotes(await notesDelete(note.id));
+    showToast("便签已删除");
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
 async function refresh() {
   refreshing.value = true;
-  await Promise.all([load(true), isVscodeView.value ? loadVscode(true) : Promise.resolve()]);
+  await Promise.all([
+    load(true),
+    isVscodeView.value ? loadVscode(true) : Promise.resolve(),
+    isNotesView.value ? loadNotes() : Promise.resolve(),
+  ]);
   refreshing.value = false;
 }
 
@@ -526,9 +680,12 @@ function focusSearch() {
 function selectNav(key: NavKey) {
   nav.value = key;
   query.value = "";
+  editingNoteId.value = null;
   selected.value = 0;
   if (key.startsWith("vscode")) {
     if (!vscodeLoaded.value) void loadVscode();
+  } else if (key === "notes") {
+    void loadNotes();
   } else {
     resetExpansion();
   }
@@ -553,6 +710,11 @@ async function open(item: Row | undefined, forceDefault = false) {
     } catch (err) {
       showToast(String(err));
     }
+    return;
+  }
+  if (item.kind === "note") {
+    // Notes have no launch action; copy is the closest "use it" verb.
+    await onNoteCopy(item.note);
     return;
   }
   try {
@@ -610,6 +772,10 @@ async function exportHtml() {
 }
 
 function onEscape() {
+  if (editingNoteId.value) {
+    cancelNoteEdit();
+    return;
+  }
   if (query.value) {
     query.value = "";
     focusSearch();
@@ -687,6 +853,23 @@ function onKeydown(event: KeyboardEvent) {
     event.preventDefault();
     const row = current.value;
     toggleStar(row?.kind === "bookmark" ? row.bookmark : undefined);
+    return;
+  }
+  if (mod && key.toLowerCase() === "s") {
+    // Save the search-box text as a note. Only plain text makes sense: an
+    // action card means the text was recognised as a command, and a selected
+    // list row means the text is a query for that row.
+    event.preventDefault();
+    if (!isNotesView.value && detected.value) {
+      showToast("识别为动作的输入不会保存为便签");
+      return;
+    }
+    const currentRow = current.value;
+    if (currentRow && currentRow.kind !== "action") {
+      showToast("列表有选中项，Enter 打开它；Esc 清空后再 Ctrl+S 保存文本");
+      return;
+    }
+    void saveNoteFromInput();
     return;
   }
   if (event.altKey && /^[1-3]$/.test(key) && detected.value) {
@@ -778,6 +961,8 @@ onMounted(async () => {
   void sshHosts()
     .then((list) => (sshHostList.value = list))
     .catch(() => {});
+  // The sidebar badge should show the real note count from the first paint.
+  void loadNotes();
   // The global hotkey summons the window; start each visit from a clean slate.
   try {
       unlistenShown = await listen("lumen://shown", () => {
@@ -872,6 +1057,7 @@ onBeforeUnmount(() => {
           <span v-else-if="nav === 'recent'">按打开时间排序 · {{ rows.length }} 条</span>
           <span v-else-if="nav === 'starred'">我的收藏 · {{ rows.length }} 条</span>
           <span v-else-if="nav === 'duplicates'">同一链接被重复收藏 · {{ rows.length }} 条</span>
+          <span v-else-if="isNotesView">置顶在前，按编辑时间排序 · {{ rows.length }} 条</span>
           <span v-else-if="isVscodeView">
             {{
               nav === "vscodeRemote" ? "远程 SSH 会话" : nav === "vscodeWorkspace" ? "工作区文件" : "VS Code 项目"
@@ -881,7 +1067,7 @@ onBeforeUnmount(() => {
           <span v-else>目录树 · {{ folderCount }} 个文件夹 / {{ rows.length }} 行</span>
 
           <button
-            v-if="!searching && nav !== 'recent' && nav !== 'starred' && nav !== 'duplicates' && !isVscodeView"
+            v-if="!searching && nav !== 'recent' && nav !== 'starred' && nav !== 'duplicates' && !isVscodeView && !isNotesView"
             class="linkbtn"
             title="Ctrl+E"
             @click="allExpanded ? collapseAll() : expandAll()"
@@ -914,7 +1100,7 @@ onBeforeUnmount(() => {
         </div>
 
         <CurrentPage
-          v-if="!isVscodeView"
+          v-if="!isVscodeView && !isNotesView"
           :folders="folderOptions"
           :profile="defaultProfile"
           @notify="showToast"
@@ -950,24 +1136,8 @@ onBeforeUnmount(() => {
                 />
               </svg>
             </div>
-            <div class="empty__title">{{ searching ? "没有匹配的书签" : "这里还没有书签" }}</div>
-            <div class="empty__hint">
-              {{
-                searching
-                  ? "试试更短的关键词，或用空格分隔多个词，例如「edge 文档」。"
-                  : nav === "starred"
-                    ? "在列表里点右侧的星标即可收藏常用书签。"
-                    : nav === "recent"
-                      ? "打开过的书签会按时间出现在这里。"
-                      : nav === "duplicates"
-                        ? "没有发现重复收藏的链接，很干净。"
-                        : isVscodeView
-                          ? vscodeInstalled
-                            ? "还没有 VS Code 工作区记录；在 VS Code 里打开一个项目后就会出现在这里。"
-                            : "未检测到 VS Code（Code.exe），请先安装。"
-                          : "确认 Edge 中已保存书签，然后点击右上角「重新扫描」。"
-              }}
-            </div>
+            <div class="empty__title">{{ emptyTitle }}</div>
+            <div class="empty__hint">{{ emptyHint }}</div>
           </div>
 
           <div v-else class="list__inner">
@@ -998,6 +1168,18 @@ onBeforeUnmount(() => {
                 @open="open(row)"
                 @action="(kind) => onVscodeAction(row.entry, kind)"
               />
+              <NotesRow
+                v-else-if="row.kind === 'note'"
+                :note="row.note"
+                :selected="index === selected"
+                :editing="editingNoteId === row.note.id"
+                @copy="onNoteCopy(row.note)"
+                @pin="onNoteTogglePin(row.note)"
+                @edit="onNoteEdit(row.note)"
+                @remove="onNoteDelete(row.note)"
+                @commit="(text) => commitNoteEdit(text)"
+                @cancel="cancelNoteEdit"
+              />
               <BookmarkRow
                 v-else-if="row.kind === 'bookmark'"
                 :bookmark="row.bookmark"
@@ -1019,11 +1201,13 @@ onBeforeUnmount(() => {
           <span><kbd>←</kbd><kbd>→</kbd> 折叠/展开</span>
           <span><kbd>Enter</kbd> 打开</span>
           <span><kbd>Ctrl</kbd><kbd>D</kbd> 收藏</span>
+          <span><kbd>Ctrl</kbd><kbd>S</kbd> 存便签</span>
           <span><kbd>Ctrl</kbd><kbd>K</kbd> 搜索</span>
           <span><kbd>Esc</kbd> 清空 / 关闭</span>
           <span class="statusbar__spacer" />
           <span v-if="current?.kind === 'bookmark'" class="row__url">{{ current.bookmark.url }}</span>
           <span v-else-if="current?.kind === 'folder'" class="row__url">{{ current.name }} · {{ current.total }} 条</span>
+          <span v-else-if="current?.kind === 'note'" class="row__url">{{ current.note.content }}</span>
         </footer>
       </main>
     </div>

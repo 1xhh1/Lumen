@@ -164,16 +164,16 @@ window.__TAURI_INTERNALS__ = {
       installed: true,
       source: "C:/Users/x/AppData/Roaming/Code",
       entries: [
-        { uri: "file:///d%3A/work/PROJ", name: "PROJ", path: "D:/work/PROJ",
+        { uri: "file:///d%3A/work/demo-project", name: "demo-project", path: "D:/work/demo-project",
           kind: "folder", remoteHost: "", lastUsedMs: Date.now() - 3_600_000, exists: true,
           gitBranch: "main", gitDirty: 0 },
-        { uri: "vscode-remote://ssh-remote%2B10.0.0.5/home/x/ws", name: "ws",
-          path: "10.0.0.5:/home/x/ws", kind: "remote:ssh-remote", remoteHost: "10.0.0.5",
+        { uri: "vscode-remote://ssh-remote%2B203.0.113.5/home/x/ws", name: "ws",
+          path: "203.0.113.5:/home/x/ws", kind: "remote:ssh-remote", remoteHost: "203.0.113.5",
           lastUsedMs: Date.now() - 86_400_000, exists: true },
         { uri: "file:///d%3A/gone", name: "gone", path: "D:/gone",
           kind: "folder", remoteHost: "", lastUsedMs: 0, exists: false },
-        { uri: "file:///d%3A/LH/ws/team.code-workspace", name: "team",
-          path: "D:/LH/ws/team.code-workspace", kind: "workspace", remoteHost: "",
+        { uri: "file:///d%3A/work/team.code-workspace", name: "team",
+          path: "D:/work/team.code-workspace", kind: "workspace", remoteHost: "",
           lastUsedMs: Date.now() - 7_200_000, exists: true },
       ],
       };
@@ -185,15 +185,32 @@ window.__TAURI_INTERNALS__ = {
       installed: true,
       source: "stub",
       entries: [
-        { uri: "file:///d%3A/work/PROJ", gitDirty: 3 },
+        { uri: "file:///d%3A/work/demo-project", gitDirty: 3 },
       ],
     });
     if (cmd === "vscode_open") return Promise.resolve(null);
     if (cmd === "ssh_hosts") return Promise.resolve([
-      { alias: "dev", hostname: "203.0.113.146", user: "dev" },
+      { alias: "demo", hostname: "203.0.113.146", user: "dev" },
       { alias: "board", hostname: "203.0.113.126", user: "" },
     ]);
     if (cmd === "ssh_open" || cmd === "open_path") return Promise.resolve(null);
+    if (cmd === "notes_list") return Promise.resolve({
+      notes: [
+        { id: "n-pinned", content: "置顶的便签：发布前跑 ui_check", pinned: true,
+          createdMs: Date.now() - 86_400_000, updatedMs: Date.now() - 3_600_000 },
+        { id: "n-new", content: "普通便签：记得给后端补单测", pinned: false,
+          createdMs: Date.now() - 7_200_000, updatedMs: Date.now() - 7_200_000 },
+        { id: "n-old", content: "更早的便签", pinned: false,
+          createdMs: Date.now() - 172_800_000, updatedMs: Date.now() - 172_800_000 },
+      ],
+      warning: "",
+    });
+    if (cmd === "notes_add") return Promise.resolve({
+      notes: [{ id: "n-added", content: args?.content ?? "", pinned: false,
+        createdMs: Date.now(), updatedMs: Date.now() }],
+      warning: "",
+    });
+    if (cmd === "notes_copy") return Promise.resolve("置顶的便签：发布前跑 ui_check");
     return Promise.resolve(null);
   },
 };
@@ -403,7 +420,7 @@ const smartInput = await evaluate(`(async () => {
   await new Promise(r => setTimeout(r, 300));
   jira.opened = calls('open_bookmark').at(-1)?.args?.url ?? '';
 
-  await type('D:/work/PROJ');
+  await type('D:/work/demo-project');
   const path = {
     title: card()?.querySelector('.act__title')?.textContent?.trim() ?? '',
     actions: [...document.querySelectorAll('.act__primary, .act__alt')].map(b => b.textContent.trim()),
@@ -412,7 +429,7 @@ const smartInput = await evaluate(`(async () => {
   await new Promise(r => setTimeout(r, 300));
   const pathCall = calls('open_path').at(-1)?.args ?? null;
 
-  await type('dev');
+  await type('demo');
   const ssh = {
     title: card()?.querySelector('.act__title')?.textContent?.trim() ?? '',
     sub: card()?.querySelector('.act__sub')?.textContent?.trim() ?? '',
@@ -505,6 +522,70 @@ const shiftEnter = await evaluate(
   true,
 );
 
+// Quick notes: sidebar group, pinned-first order, row actions, Ctrl+S save.
+const notesView = await evaluate(`(async () => {
+  const clickNav = async (label, ms = 280) => {
+    const item = [...document.querySelectorAll('.nav-item')].find(n => n.textContent.includes(label));
+    if (!item) return false;
+    item.click();
+    await new Promise(r => setTimeout(r, ms));
+    return true;
+  };
+  const result = {};
+  result.groupLabel = [...document.querySelectorAll('.nav-group-label')].map(n => n.textContent.trim());
+  result.sidebarCount = [...document.querySelectorAll('.nav-item')].find(n => n.textContent.includes('便签'))?.textContent.replace(/\\s+/g, ' ').trim() ?? '';
+
+  if (!await clickNav('便签')) return { ok: false, reason: 'no-notes-nav' };
+  for (let i = 0; i < 30; i++) {
+    if (document.querySelectorAll('.nrow').length >= 3) break;
+    await new Promise(r => setTimeout(r, 150));
+  }
+  const rows = [...document.querySelectorAll('.nrow')];
+  result.ok = true;
+  result.rows = rows.length;
+  result.firstText = rows[0]?.querySelector('.nrow__text')?.textContent?.trim() ?? '';
+  result.pinnedFirst = rows[0]?.classList.contains('is-pinned') ?? false;
+  result.orderTexts = rows.map(r => r.querySelector('.nrow__text')?.textContent?.trim() ?? '');
+  result.meta = document.querySelector('.workspace__meta')?.textContent?.replace(/\\s+/g, ' ').trim().slice(0, 40) ?? '';
+  result.subtitle = document.querySelector('.titlebar__subtitle')?.textContent ?? '';
+  result.whenShown = rows.some(r => (r.querySelector('.nrow__when')?.textContent ?? '').includes('小时前'));
+  result.tabsPanelHidden = !document.querySelector('.now');
+
+  // Copy uses the notes_copy command and the browser clipboard.
+  rows[0]?.querySelector('.nact[title*="复制"]')?.click();
+  await new Promise(r => setTimeout(r, 250));
+  result.copyCalled = (window.__CALLS__ || []).some(c => c.cmd === 'notes_copy');
+
+  // Search inside the notes section reuses the fuzzy matcher.
+  const input = document.querySelector('.search input');
+  input.value = '单测';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise(r => setTimeout(r, 250));
+  result.filteredRows = document.querySelectorAll('.nrow').length;
+  input.value = '';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise(r => setTimeout(r, 200));
+
+  // Ctrl+S with a selected row must NOT save; Esc first, then Ctrl+S saves.
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await new Promise(r => setTimeout(r, 150));
+  const callsBefore = (window.__CALLS__ || []).filter(c => c.cmd === 'notes_add').length;
+  input.value = '由检查脚本保存的便签';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise(r => setTimeout(r, 200));
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }));
+  await new Promise(r => setTimeout(r, 300));
+  result.addCalls = (window.__CALLS__ || []).filter(c => c.cmd === 'notes_add').length - callsBefore;
+  result.inputCleared = input.value === '';
+
+  // Back to bookmarks; the notes view must not leak state into it.
+  const back = [...document.querySelectorAll('.nav-item')].find(n => n.textContent.includes('全部书签'));
+  back?.click();
+  await new Promise(r => setTimeout(r, 250));
+  result.bookmarkRowsBack = document.querySelectorAll('.row').length;
+  return result;
+})()`, true);
+
 ws.close();
 edge.kill();
 server.close();
@@ -569,7 +650,7 @@ else {
   if (!vscodeView.segmentedHidden) problems.push("browser switch still visible in vscode view");
   if (!vscodeView.tabsPanelHidden) problems.push("browser tab panel still visible in vscode view");
   if (!vscodeView.times.some((t) => t.includes("小时前"))) problems.push(`times=${JSON.stringify(vscodeView.times)}`);
-  if (vscodeView.openCall?.uri !== "file:///d%3A/work/PROJ")
+  if (vscodeView.openCall?.uri !== "file:///d%3A/work/demo-project")
     problems.push(`vscode open uri=${vscodeView.openCall?.uri}`);
 }
 
@@ -579,7 +660,7 @@ if (!smartInput.jira.sub.endsWith("/browse/PROJ-1672")) problems.push(`jira url=
 if (!smartInput.jira.opened.endsWith("/browse/PROJ-1672")) problems.push(`jira Enter opened=${smartInput.jira.opened}`);
 if (!smartInput.path.actions.some((a) => a.includes("资源管理器"))) problems.push(`path actions=${JSON.stringify(smartInput.path.actions)}`);
 if (smartInput.pathCall?.mode !== "vscode") problems.push(`path vscode call=${JSON.stringify(smartInput.pathCall)}`);
-if (!smartInput.ssh.title.includes("dev")) problems.push(`ssh title=${smartInput.ssh.title}`);
+if (!smartInput.ssh.title.includes("demo")) problems.push(`ssh title=${smartInput.ssh.title}`);
 if (smartInput.ssh.sub !== "dev@203.0.113.146") problems.push(`ssh sub=${smartInput.ssh.sub}`);
 if (smartInput.sshCall?.mode !== "terminal") problems.push(`ssh call=${JSON.stringify(smartInput.sshCall)}`);
 if (smartInput.hideCalls === 0) problems.push("auto-hide did not ask the window to hide");
@@ -594,9 +675,27 @@ if (!expandKey.expanded || expandKey.expanded <= expandKey.before)
 if (!expandKey.collapsed || expandKey.collapsed >= expandKey.expanded)
   problems.push(`Ctrl+E did not collapse (${expandKey.expanded} -> ${expandKey.collapsed})`);
 
+if (!notesView.ok) problems.push(`notes view: ${notesView.reason}`);
+else {
+  if (!notesView.groupLabel.includes("便签")) problems.push(`notes group=${JSON.stringify(notesView.groupLabel)}`);
+  if (!notesView.sidebarCount.includes("3")) problems.push(`notes sidebar count=${notesView.sidebarCount}`);
+  if (notesView.rows !== 3) problems.push(`notes rows=${notesView.rows}`);
+  if (!notesView.pinnedFirst) problems.push("pinned note is not first");
+  if (notesView.firstText !== "置顶的便签：发布前跑 ui_check") problems.push(`first note=${notesView.firstText}`);
+  if (!notesView.whenShown) problems.push(`notes times=${JSON.stringify(notesView.orderTexts)}`);
+  if (!notesView.tabsPanelHidden) problems.push("browser tab panel still visible in notes view");
+  if (!notesView.meta.includes("置顶在前")) problems.push(`notes meta=${notesView.meta}`);
+  if (!notesView.subtitle.includes("3 条便签")) problems.push(`notes subtitle=${notesView.subtitle}`);
+  if (!notesView.copyCalled) problems.push("note copy did not call notes_copy");
+  if (notesView.filteredRows !== 1) problems.push(`notes search filtered=${notesView.filteredRows}`);
+  if (notesView.addCalls !== 1) problems.push(`Ctrl+S add calls=${notesView.addCalls}`);
+  if (!notesView.inputCleared) problems.push("search box not cleared after note saved");
+  if (notesView.bookmarkRowsBack === 0) problems.push("bookmark view empty after returning from notes");
+}
+
 console.log(
   JSON.stringify(
-    { snapshot, treeToggle, expandKey, nowPanel, themeSwitch, dupView, vscodeView, smartInput, search, openCall, shiftEnter, problems },
+    { snapshot, treeToggle, expandKey, nowPanel, themeSwitch, dupView, vscodeView, smartInput, notesView, search, openCall, shiftEnter, problems },
     null,
     2,
   ),

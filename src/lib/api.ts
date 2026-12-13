@@ -125,3 +125,49 @@ export function sshOpen(host: string, mode: "terminal" | "vscode"): Promise<void
 export function openPath(path: string, mode: PathMode): Promise<void> {
   return invoke<void>("open_path", { path, mode });
 }
+
+// ---- quick notes -----------------------------------------------------------
+
+export interface Note {
+  id: string;
+  content: string;
+  pinned: boolean;
+  createdMs: number;
+  updatedMs: number;
+}
+
+export interface NotesSnapshot {
+  notes: Note[];
+  /** Non-empty when the on-disk store was corrupt or a write failed. */
+  warning: string;
+}
+
+export function notesList(): Promise<NotesSnapshot> {
+  return invoke<NotesSnapshot>("notes_list");
+}
+
+/** Cheap fingerprint of notes.json for idle polling. */
+export function notesRevision(): Promise<number> {
+  return invoke<number>("notes_revision");
+}
+
+export function notesAdd(content: string): Promise<NotesSnapshot> {
+  return invoke<NotesSnapshot>("notes_add", { content });
+}
+
+export function notesUpdate(id: string, content: string): Promise<NotesSnapshot> {
+  return invoke<NotesSnapshot>("notes_update", { id, content });
+}
+
+export function notesTogglePin(id: string): Promise<NotesSnapshot> {
+  return invoke<NotesSnapshot>("notes_toggle_pin", { id });
+}
+
+export function notesDelete(id: string): Promise<NotesSnapshot> {
+  return invoke<NotesSnapshot>("notes_delete", { id });
+}
+
+/** Returns the note text; the UI writes it to the clipboard. */
+export function notesCopy(id: string): Promise<string> {
+  return invoke<string>("notes_copy", { id });
+}

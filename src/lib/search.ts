@@ -98,3 +98,46 @@ export function searchBookmarks(bookmarks: Bookmark[], query: string): SearchHit
   hits.sort((a, b) => b.score - a.score || a.bookmark.title.localeCompare(b.bookmark.title, "zh-CN"));
   return hits;
 }
+
+export interface NoteSearchHit {
+  note: import("./api").Note;
+  score: number;
+  textMatches: number[];
+}
+
+/**
+ * Fuzzy-matches quick notes with the same scoring as `searchBookmarks`, but
+ * over the note text only. The input order (pinned first, newest edit first)
+ * survives because the sort below is stable for equal scores.
+ */
+export function searchNotes(notes: import("./api").Note[], query: string): NoteSearchHit[] {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return [];
+
+  const hits: NoteSearchHit[] = [];
+  for (const note of notes) {
+    let total = 0;
+    let textMatches: number[] = [];
+    let matchedAll = true;
+
+    for (const token of tokens) {
+      const text = fieldScore(note.content, token);
+      if (!text) {
+        matchedAll = false;
+        break;
+      }
+      total += text.score;
+      if (textMatches.length === 0) textMatches = text.indices;
+    }
+
+    if (!matchedAll) continue;
+    if (note.content.toLowerCase() === query.trim().toLowerCase()) total += 12;
+    if (note.content.toLowerCase().startsWith(query.trim().toLowerCase())) total += 5;
+    if (note.pinned) total += 2;
+
+    hits.push({ note, score: total, textMatches });
+  }
+
+  hits.sort((a, b) => b.score - a.score);
+  return hits;
+}

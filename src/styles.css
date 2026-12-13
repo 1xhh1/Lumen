@@ -1279,6 +1279,116 @@ kbd {
   color: oklch(0.84 0.12 70);
 }
 
+/* ---------- quick note rows ---------- */
+.nrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
+}
+
+.nrow:hover {
+  background: color-mix(in oklab, var(--muted) 55%, transparent);
+}
+
+.nrow.is-selected {
+  background: var(--card);
+  border-color: color-mix(in oklab, var(--primary) 22%, var(--border));
+  box-shadow: var(--shadow-subtle);
+}
+
+.nrow__pin {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  color: var(--primary);
+}
+
+.nrow:not(.is-pinned) .nrow__pin {
+  visibility: hidden;
+}
+
+.nrow__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.nrow__text {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--foreground);
+}
+
+.nrow__side {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nrow__when {
+  margin-left: 4px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in oklab, var(--muted-foreground) 85%, transparent);
+}
+
+.nact {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  opacity: 0;
+  transition: opacity 110ms ease, background 110ms ease, color 110ms ease;
+}
+
+.nrow:hover .nact,
+.nrow.is-selected .nact,
+.nact:focus-visible {
+  opacity: 1;
+}
+
+.nact:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.nact--danger:hover {
+  background: color-mix(in oklab, var(--destructive) 12%, transparent);
+  color: var(--destructive);
+}
+
+.nrow__editor {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in oklab, var(--primary) 40%, var(--input));
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 0.8125rem;
+}
+
+.nrow__editor:focus {
+  outline: none;
+  border-color: var(--ring);
+}
+
+.nrow--editing {
+  cursor: default;
+}
+
 /* ---------- scrollbar ---------- */
 .list::-webkit-scrollbar,
 .sidebar::-webkit-scrollbar {
