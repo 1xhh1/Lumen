@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="160" y1="64" x2="864" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4DB2FF"/>
+      <stop offset="0.46" stop-color="#1477EA"/>
+      <stop offset="1" stop-color="#0A3E9C"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.24" cy="0.14" r="0.78">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.34"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="beam" x1="80" y1="780" x2="900" y2="200" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="392" y1="220" x2="640" y2="780" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#D9EEFF"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="700" y1="240" x2="800" y2="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFF1BF"/>
+      <stop offset="1" stop-color="#FFC94D"/>
+    </linearGradient>
+    <clipPath id="tile">
+      <rect x="40" y="40" width="944" height="944" rx="214"/>
+    </clipPath>
+  </defs>
+
+  <!-- rounded tile -->
+  <rect x="40" y="40" width="944" height="944" rx="214" fill="url(#bg)"/>
+  <g clip-path="url(#tile)">
+    <rect x="40" y="40" width="944" height="944" fill="url(#glow)"/>
+    <!-- diagonal light sweep -->
+    <path d="M-40 860 L1040 160 L1040 400 L-40 1100 Z" fill="url(#beam)"/>
+    <!-- soft bottom shade for depth -->
+    <rect x="40" y="760" width="944" height="240" fill="#05245E" opacity="0.22"/>
+    <!-- drop shadow under the L -->
+    <path d="M392 286 L392 692 L718 692" fill="none" stroke="#04205A" stroke-opacity="0.32" stroke-width="176"
+          stroke-linecap="round" stroke-linejoin="round" transform="translate(0 22)"/>
+    <!-- luminous L -->
+    <path d="M392 270 L392 676 L712 676" fill="none" stroke="url(#ink)" stroke-width="166"
+          stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- sparkles -->
+    <path d="M770 236 C778 272 790 284 826 292 C790 300 778 312 770 348 C762 312 750 300 714 292 C750 284 762 272 770 236 Z"
+          fill="url(#gold)"/>
+    <path d="M658 232 C662 251 669 258 688 262 C669 266 662 273 658 292 C654 273 647 266 628 262 C647 258 654 251 658 232 Z"
+          fill="#FFFFFF" opacity="0.82"/>
+  </g>
+  <!-- inner rim -->
+  <rect x="46" y="46" width="932" height="932" rx="208" fill="none" stroke="#FFFFFF" stroke-opacity="0.26" stroke-width="10"/>
+  <rect x="44" y="44" width="936" height="936" rx="210" fill="none" stroke="#072F79" stroke-opacity="0.35" stroke-width="8"/>
+</svg>
