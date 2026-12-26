@@ -35,7 +35,8 @@ export type NavKey =
   | "vscode"
   | "vscodeRemote"
   | "vscodeWorkspace"
-  | "notes";
+  | "notes"
+  | "winc";
 export type OpenMode = "edge" | "default";
 
 export interface SearchHit {

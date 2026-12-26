@@ -14,6 +14,7 @@ import {
   StickyNote,
 } from "@lucide/vue";
 import VscodeLogo from "./VscodeLogo.vue";
+import WincLogo from "./WincLogo.vue";
 import type { NavKey } from "../lib/types";
 
 interface NavItem {
@@ -44,9 +45,10 @@ const ICONS = {
   vscodeRemote: Globe,
   vscodeWorkspace: Layers,
   notes: StickyNote,
+  winc: CodeXml,
 } as const;
 
-/** Bookmarks own one section; VS Code another; notes a third. */
+/** Bookmarks own one section; VS Code, notes and Winc each have their own group. */
 const bookmarkKeys: NavKey[] = [
   "all",
   "bookmark_bar",
@@ -59,6 +61,7 @@ const bookmarkKeys: NavKey[] = [
 ];
 const vscodeKeys: NavKey[] = ["vscode", "vscodeRemote", "vscodeWorkspace"];
 const notesKeys: NavKey[] = ["notes"];
+const wincKeys: NavKey[] = ["winc"];
 
 const pick = (keys: NavKey[]): NavItem[] =>
   keys
@@ -68,7 +71,7 @@ const pick = (keys: NavKey[]): NavItem[] =>
 const bookmarks = computed(() => pick(bookmarkKeys));
 const vscode = computed(() => pick(vscodeKeys));
 const notes = computed(() => pick(notesKeys));
-
+const winc = computed(() => pick(wincKeys));
 </script>
 
 <template>
@@ -134,6 +137,28 @@ const notes = computed(() => pick(notesKeys));
           >
             <span class="nav-icon">
               <component :is="ICONS[item.key]" :size="19" :stroke-width="1.8" />
+            </span>
+            <span class="nav-label">{{ item.label }}</span>
+            <span class="nav-count">{{ item.count }}</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="nav-group">
+        <span class="nav-group-label">
+          <WincLogo :size="12" />
+          Winc
+        </span>
+        <div class="nav-group-items">
+          <button
+            v-for="item in winc"
+            :key="item.key"
+            class="nav-item"
+            :class="{ active: nav === item.key }"
+            @click="emit('select', item.key)"
+          >
+            <span class="nav-icon">
+              <WincLogo :size="18" />
             </span>
             <span class="nav-label">{{ item.label }}</span>
             <span class="nav-count">{{ item.count }}</span>

@@ -20,9 +20,13 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// proxy for "last opened". Its globalStorage history list is often trimmed.
 const MAX_ENTRIES: usize = 200;
 
+/// One project row shared by every editor scanner (VS Code, Winc, ...).
+///
+/// `kind` is `folder` | `workspace` | `remote:<scheme>` for VS Code and
+/// always `folder` for editors that only open directories (Winc).
 #[derive(Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct VscodeEntry {
+pub struct ProjectEntry {
     /// Folder/workspace URI, used as the stable id and for opening.
     pub uri: String,
     pub name: String,
@@ -43,7 +47,7 @@ pub struct VscodeEntry {
 #[derive(Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct VscodeSnapshot {
-    pub entries: Vec<VscodeEntry>,
+    pub entries: Vec<ProjectEntry>,
     pub installed: bool,
     pub source: String,
 }
@@ -62,7 +66,7 @@ fn user_data_roots() -> Vec<PathBuf> {
     roots
 }
 
-fn hidden(cmd: &mut Command) -> &mut Command {
+pub(crate) fn hidden(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd
@@ -84,14 +88,14 @@ fn candidate_exes() -> Vec<PathBuf> {
     out
 }
 
-/// VS Code can be installed anywhere (e.g. a portable folder), so the "App
+/// An editor can be installed anywhere (e.g. a portable folder), so the "App
 /// Paths" registry entry is the reliable lookup on Windows.
-fn from_app_paths() -> Option<PathBuf> {
+pub(crate) fn from_app_paths(exe_name: &str) -> Option<PathBuf> {
     for hive in ["HKCU", "HKLM"] {
         let mut cmd = Command::new("reg.exe");
         cmd.args([
             "query",
-            &format!("{hive}\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Code.exe"),
+            &format!("{hive}\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{exe_name}"),
             "/ve",
         ]);
         let output = hidden(&mut cmd).output().ok()?;
@@ -124,7 +128,7 @@ pub fn code_exe() -> Option<PathBuf> {
     candidate_exes()
         .into_iter()
         .find(|path| path.is_file())
-        .or_else(from_app_paths)
+        .or_else(|| from_app_paths("Code.exe"))
         .or_else(from_path_lookup)
 }
 
@@ -196,7 +200,7 @@ fn describe(uri: &str) -> (String, String, String) {
     (kind.to_string(), path, String::new())
 }
 
-fn display_name(kind: &str, path: &str) -> String {
+pub(crate) fn display_name(kind: &str, path: &str) -> String {
     let normalised = path.trim_end_matches(['/', '\\']);
     let last = normalised
         .rsplit(['/', '\\'])
@@ -268,7 +272,7 @@ pub fn recent() -> VscodeSnapshot {
         };
     }
 
-    let mut entries: Vec<VscodeEntry> = Vec::new();
+    let mut entries: Vec<ProjectEntry> = Vec::new();
     for root in &roots {
         let storage = root.join("User").join("workspaceStorage");
         let Ok(dirs) = fs::read_dir(&storage) else {
@@ -303,7 +307,7 @@ pub fn recent() -> VscodeSnapshot {
             } else {
                 String::new()
             };
-            entries.push(VscodeEntry {
+            entries.push(ProjectEntry {
                 name: display_name(kind.split(':').next().unwrap_or(&kind), &display_path),
                 uri,
                 path: display_path,
@@ -356,7 +360,7 @@ pub fn open(uri: &str, kind: &str) -> Result<(), String> {
     cmd.spawn().map(|_| ()).map_err(|err| format!("启动 VS Code 失败：{err}"))
 }
 
-fn branch_from_head(project: &str) -> String {
+pub(crate) fn branch_from_head(project: &str) -> String {
     let mut dir = std::path::PathBuf::from(project);
     loop {
         let git = dir.join(".git");
@@ -433,12 +437,11 @@ pub fn git_details(path: &str) -> (String, u32) {
     (branch.clone(), dirty_count(path))
 }
 
-/// Fills in dirty counts for every project that is inside a git work tree.
+/// Fills in dirty counts for every entry that is inside a git work tree.
 /// Each count spawns `git status`, so they run in parallel on the blocking
 /// pool and only when the UI asks for them.
-pub fn with_git(mut snapshot: VscodeSnapshot) -> VscodeSnapshot {
-    let paths: Vec<(usize, String)> = snapshot
-        .entries
+pub(crate) fn fill_dirty(entries: &mut [ProjectEntry]) {
+    let paths: Vec<(usize, String)> = entries
         .iter()
         .enumerate()
         .filter(|(_, entry)| !entry.git_branch.is_empty())
@@ -463,10 +466,15 @@ pub fn with_git(mut snapshot: VscodeSnapshot) -> VscodeSnapshot {
     });
 
     for (index, dirty) in results {
-        if let Some(entry) = snapshot.entries.get_mut(index) {
+        if let Some(entry) = entries.get_mut(index) {
             entry.git_dirty = dirty;
         }
     }
+}
+
+/// Fills in dirty counts for every VS Code project inside a git work tree.
+pub fn with_git(mut snapshot: VscodeSnapshot) -> VscodeSnapshot {
+    fill_dirty(&mut snapshot.entries);
     snapshot
 }
 

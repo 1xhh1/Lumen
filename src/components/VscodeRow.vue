@@ -8,13 +8,19 @@ import {
   TriangleAlert,
 } from "@lucide/vue";
 import VscodeLogo from "./VscodeLogo.vue";
+import WincLogo from "./WincLogo.vue";
 import type { VscodeEntry } from "../lib/api";
 import { relativeTime } from "../lib/time";
 
-const props = defineProps<{
-  entry: VscodeEntry;
-  selected: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    entry: VscodeEntry;
+    selected: boolean;
+    /** Which editor the row belongs to; switches the tile mark. */
+    variant?: "vscode" | "winc";
+  }>(),
+  { variant: "vscode" },
+);
 
 const emit = defineEmits<{ open: []; action: [kind: "terminal" | "explorer" | "copy"] }>();
 
@@ -43,8 +49,9 @@ const remoteLabel = computed(() => {
     :class="{ 'is-selected': selected, 'is-missing': !entry.exists }"
     @click="emit('open')"
   >
-    <span class="vrow__tile" :class="{ 'is-remote': isRemote }">
-      <VscodeLogo :size="17" />
+    <span class="vrow__tile" :class="{ 'is-remote': isRemote, 'is-winc': variant === 'winc' }">
+      <WincLogo v-if="variant === 'winc'" :size="17" />
+      <VscodeLogo v-else :size="17" />
     </span>
 
     <div class="vrow__main">

@@ -106,6 +106,29 @@ export function vscodeOpen(uri: string, kind: string): Promise<void> {
   return invoke<void>("vscode_open", { uri, kind });
 }
 
+/** Winc entries share the project row shape; their kind is always "folder". */
+export type WincEntry = VscodeEntry;
+
+export interface WincSnapshot {
+  entries: WincEntry[];
+  installed: boolean;
+  source: string;
+}
+
+/** Fast scan: Winc's recent projects from state.json + branch names. */
+export function wincRecent(force = false): Promise<WincSnapshot> {
+  return invoke<WincSnapshot>("winc_recent", { force });
+}
+
+/** Dirty counts need `git status` per repo, so they load separately. */
+export function wincDirty(): Promise<WincSnapshot> {
+  return invoke<WincSnapshot>("winc_dirty");
+}
+
+export function wincOpen(path: string): Promise<void> {
+  return invoke<void>("winc_open", { path });
+}
+
 export interface SshHost {
   alias: string;
   hostname: string;

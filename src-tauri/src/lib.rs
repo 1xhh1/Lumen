@@ -4,6 +4,7 @@ mod notes;
 mod open;
 mod page;
 mod vscode;
+mod winc;
 
 use actions::SshHost;
 use bookmarks::Snapshot;
@@ -12,6 +13,7 @@ use page::{AddResult, EdgeTabs};
 use std::path::PathBuf;
 use tauri::{Emitter, Manager};
 use vscode::VscodeSnapshot;
+use winc::WincSnapshot;
 
 // Blocking work is pushed onto the blocking pool: a synchronous Tauri command
 // runs on the UI thread and would stall repaints (and the sidebar highlight).
@@ -106,6 +108,35 @@ async fn vscode_dirty() -> VscodeSnapshot {
 #[tauri::command]
 async fn vscode_open(uri: String, kind: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || vscode::open(&uri, &kind))
+        .await
+        .unwrap_or_else(|err| Err(format!("启动线程失败：{err}")))
+}
+
+/// Winc projects: recent folders merged from state.json, branches from
+/// `.git/HEAD` (plain file reads, same fast path as the VS Code scan).
+#[tauri::command]
+async fn winc_recent(force: Option<bool>) -> WincSnapshot {
+    let force = force.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || winc::recent_cached(force))
+        .await
+        .unwrap_or_default()
+}
+
+/// Dirty counts spawn `git status` per repo, so the UI fetches them after the
+/// Winc list is already visible and patches them in.
+#[tauri::command]
+async fn winc_dirty() -> WincSnapshot {
+    tauri::async_runtime::spawn_blocking(|| {
+        let snapshot = winc::recent_cached(false);
+        winc::with_git(snapshot)
+    })
+    .await
+    .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn winc_open(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || winc::open(&path))
         .await
         .unwrap_or_else(|err| Err(format!("启动线程失败：{err}")))
 }
@@ -222,6 +253,21 @@ pub fn open_vscode(uri: &str, kind: &str) -> Result<(), String> {
 /// Exposed for the `--dump-notes` CLI flag in `main.rs`.
 pub fn dump_notes() -> NotesSnapshot {
     notes::dump()
+}
+
+/// Exposed for the `--dump-winc` CLI flag in `main.rs`.
+pub fn dump_winc() -> WincSnapshot {
+    winc::recent()
+}
+
+/// Exposed for the `--dump-winc-git` CLI flag in `main.rs`.
+pub fn with_winc_git(snapshot: WincSnapshot) -> WincSnapshot {
+    winc::with_git(snapshot)
+}
+
+/// Exposed for the `--open-winc` CLI flag in `main.rs`.
+pub fn open_winc(path: &str) -> Result<(), String> {
+    winc::open(path)
 }
 
 /// Summon/dismiss key. Registered from Rust so it works without the window
@@ -433,6 +479,9 @@ pub fn run() {
             vscode_recent,
             vscode_dirty,
             vscode_open,
+            winc_recent,
+            winc_dirty,
+            winc_open,
             hide_window,
             open_path,
             ssh_hosts,

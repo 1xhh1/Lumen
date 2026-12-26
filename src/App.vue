@@ -20,6 +20,9 @@ import {
   vscodeDirty,
   vscodeOpen,
   vscodeRecent,
+  wincDirty,
+  wincOpen,
+  wincRecent,
   notesAdd,
   notesCopy,
   notesDelete,
@@ -30,6 +33,7 @@ import {
   type Note,
   type NotesSnapshot,
   type VscodeEntry,
+  type WincEntry,
 } from "./lib/api";
 import { detect as detectInput, type Detected } from "./lib/detect";
 import { hideWindow } from "./lib/window";
@@ -55,6 +59,7 @@ type Row =
       depth: number;
     }
   | { kind: "vscode"; entry: VscodeEntry; depth: number }
+  | { kind: "winc"; entry: WincEntry; depth: number }
   | { kind: "note"; note: Note; textMatches: number[]; depth: number }
   | { kind: "action"; detected: Detected; depth: number };
 
@@ -123,6 +128,9 @@ const openMode = ref<OpenMode>(readMode());
 const vscodeEntries = ref<VscodeEntry[]>([]);
 const vscodeInstalled = ref(true);
 const vscodeLoaded = ref(false);
+const wincEntries = ref<WincEntry[]>([]);
+const wincInstalled = ref(true);
+const wincLoaded = ref(false);
 const notesSnapshot = ref<NotesSnapshot | null>(null);
 const editingNoteId = ref<string | null>(null);
 const selected = ref(0);
@@ -142,6 +150,7 @@ const warnings = computed<string[]>(() => snapshot.value?.warnings ?? []);
 const profileCount = computed(() => snapshot.value?.profiles.length ?? 0);
 const searching = computed(() => query.value.trim().length > 0);
 const isVscodeView = computed(() => nav.value.startsWith("vscode"));
+const isWincView = computed(() => nav.value === "winc");
 const isNotesView = computed(() => nav.value === "notes");
 
 const compareBookmarks = (a: Bookmark, b: Bookmark) => {
@@ -232,6 +241,17 @@ const contentRows = computed<Row[]>(() => {
       textMatches: hit.textMatches,
       depth: 0,
     }));
+  }
+
+  if (isWincView.value) {
+    const term = text.toLowerCase();
+    const list = term
+      ? wincEntries.value.filter(
+          (entry) =>
+            entry.name.toLowerCase().includes(term) || entry.path.toLowerCase().includes(term),
+        )
+      : wincEntries.value;
+    return list.map((entry) => ({ kind: "winc" as const, entry, depth: 0 }));
   }
 
   if (text) {
@@ -340,6 +360,7 @@ function rowKey(row: Row, index: number): string {
   if (row.kind === "folder") return `f:${row.key}`;
   if (row.kind === "action") return "a:detected";
   if (row.kind === "vscode") return `v:${row.entry.uri}`;
+  if (row.kind === "winc") return `w:${row.entry.uri}`;
   if (row.kind === "note") return `n:${row.note.id}`;
   return `b:${row.bookmark.profile}-${row.bookmark.id}-${index}`;
 }
@@ -378,6 +399,7 @@ const counts = computed(() => {
     vscode: vscodeEntries.value.length,
     vscodeRemote: vscodeEntries.value.filter((entry) => entry.kind.startsWith("remote")).length,
     vscodeWorkspace: vscodeEntries.value.filter((entry) => entry.kind === "workspace").length,
+    winc: wincEntries.value.length,
     notes: notesSnapshot.value?.notes.length ?? 0,
   };
 });
@@ -402,6 +424,7 @@ const navItems = computed(() => {
   items.push({ key: "vscode", label: "全部项目", count: counts.value.vscode });
   items.push({ key: "vscodeRemote", label: "远程会话", count: counts.value.vscodeRemote });
   items.push({ key: "vscodeWorkspace", label: "工作区文件", count: counts.value.vscodeWorkspace });
+  items.push({ key: "winc", label: "最近项目", count: counts.value.winc });
   items.push({ key: "notes", label: "便签", count: counts.value.notes });
   return items;
 });
@@ -414,6 +437,7 @@ const subtitle = computed(() => {
     return `${rows.value.length} ${unit}`;
   }
   if (isNotesView.value) return `${rows.value.length} 条便签`;
+  if (isWincView.value) return `${rows.value.length} 个 Winc 项目`;
   return `${bookmarks.value.length} 条书签 · ${folderCount.value} 个文件夹`;
 });
 
@@ -443,6 +467,11 @@ const emptyHint = computed(() => {
     return vscodeInstalled.value
       ? "还没有 VS Code 工作区记录；在 VS Code 里打开一个项目后就会出现在这里。"
       : "未检测到 VS Code（Code.exe），请先安装。";
+  }
+  if (isWincView.value) {
+    return wincInstalled.value
+      ? "还没有 Winc 项目记录；在 Winc 里打开一个目录后就会出现在这里。"
+      : "未检测到 Winc（winc.exe），请先安装。";
   }
   return "确认 Edge 中已保存书签，然后点击右上角「重新扫描」。";
 });
@@ -489,6 +518,36 @@ async function loadDirty() {
     if (token !== dirtyToken) return;
     const byUri = new Map(snapshot.entries.map((entry) => [entry.uri, entry.gitDirty]));
     vscodeEntries.value = vscodeEntries.value.map((entry) => ({
+      ...entry,
+      gitDirty: byUri.get(entry.uri) ?? entry.gitDirty,
+    }));
+  } catch {
+    // Dirty counts are cosmetic; leave the branches as they are.
+  }
+}
+
+let wincDirtyToken = 0;
+
+async function loadWinc(force = false) {
+  try {
+    // Same two phases as the VS Code section: list first, then git counts.
+    const snapshot = await wincRecent(force);
+    wincEntries.value = snapshot.entries;
+    wincInstalled.value = snapshot.installed;
+    wincLoaded.value = true;
+    void loadWincDirty();
+  } catch (err) {
+    showToast(String(err));
+  }
+}
+
+async function loadWincDirty() {
+  const token = ++wincDirtyToken;
+  try {
+    const snapshot = await wincDirty();
+    if (token !== wincDirtyToken) return;
+    const byUri = new Map(snapshot.entries.map((entry) => [entry.uri, entry.gitDirty]));
+    wincEntries.value = wincEntries.value.map((entry) => ({
       ...entry,
       gitDirty: byUri.get(entry.uri) ?? entry.gitDirty,
     }));
@@ -597,6 +656,7 @@ async function refresh() {
   await Promise.all([
     load(true),
     isVscodeView.value ? loadVscode(true) : Promise.resolve(),
+    isWincView.value ? loadWinc(true) : Promise.resolve(),
     isNotesView.value ? loadNotes() : Promise.resolve(),
   ]);
   refreshing.value = false;
@@ -684,6 +744,8 @@ function selectNav(key: NavKey) {
   selected.value = 0;
   if (key.startsWith("vscode")) {
     if (!vscodeLoaded.value) void loadVscode();
+  } else if (key === "winc") {
+    if (!wincLoaded.value) void loadWinc();
   } else if (key === "notes") {
     void loadNotes();
   } else {
@@ -715,6 +777,16 @@ async function open(item: Row | undefined, forceDefault = false) {
   if (item.kind === "note") {
     // Notes have no launch action; copy is the closest "use it" verb.
     await onNoteCopy(item.note);
+    return;
+  }
+  if (item.kind === "winc") {
+    try {
+      await wincOpen(item.entry.path);
+      showToast(`正在打开 ${item.entry.name}`);
+      maybeHide();
+    } catch (err) {
+      showToast(String(err));
+    }
     return;
   }
   try {
@@ -981,8 +1053,9 @@ onMounted(async () => {
     // Not running under Tauri (browser preview).
   }
   await load(true);
-  // Sidebar counts for the VS Code section; cheap directory scan.
+  // Sidebar counts for the editor sections; cheap directory / state scans.
   void loadVscode();
+  void loadWinc();
   // First run (or folders renamed since the last run) gets sensible defaults;
   // an explicit "collapse everything" is preserved.
   const ready = localStorage.getItem(`${EXPANDED_KEY}.ready`) === "1";
@@ -1042,7 +1115,7 @@ onBeforeUnmount(() => {
             <button v-if="query" class="search__clear" title="清空 (Esc)" @click="query = ''">✕</button>
           </div>
 
-          <div class="segmented" v-if="nav !== 'vscode'" title="打开书签时使用哪个浏览器">
+          <div class="segmented" v-if="nav !== 'vscode' && !isWincView" title="打开书签时使用哪个浏览器">
             <button :class="{ 'is-active': openMode === 'edge' }" @click="setMode('edge')">
               Edge 原配置
             </button>
@@ -1064,10 +1137,13 @@ onBeforeUnmount(() => {
             }}
             · {{ rows.length }} 个<template v-if="!vscodeInstalled">（未检测到安装）</template>
           </span>
+          <span v-else-if="isWincView">
+            Winc 项目 · {{ rows.length }} 个<template v-if="!wincInstalled">（未检测到安装）</template>
+          </span>
           <span v-else>目录树 · {{ folderCount }} 个文件夹 / {{ rows.length }} 行</span>
 
           <button
-            v-if="!searching && nav !== 'recent' && nav !== 'starred' && nav !== 'duplicates' && !isVscodeView && !isNotesView"
+            v-if="!searching && nav !== 'recent' && nav !== 'starred' && nav !== 'duplicates' && !isVscodeView && !isWincView && !isNotesView"
             class="linkbtn"
             title="Ctrl+E"
             @click="allExpanded ? collapseAll() : expandAll()"
@@ -1100,7 +1176,7 @@ onBeforeUnmount(() => {
         </div>
 
         <CurrentPage
-          v-if="!isVscodeView && !isNotesView"
+          v-if="!isVscodeView && !isWincView && !isNotesView"
           :folders="folderOptions"
           :profile="defaultProfile"
           @notify="showToast"
@@ -1165,6 +1241,14 @@ onBeforeUnmount(() => {
                 v-else-if="row.kind === 'vscode'"
                 :entry="row.entry"
                 :selected="index === selected"
+                @open="open(row)"
+                @action="(kind) => onVscodeAction(row.entry, kind)"
+              />
+              <VscodeRow
+                v-else-if="row.kind === 'winc'"
+                :entry="row.entry"
+                :selected="index === selected"
+                variant="winc"
                 @open="open(row)"
                 @action="(kind) => onVscodeAction(row.entry, kind)"
               />
